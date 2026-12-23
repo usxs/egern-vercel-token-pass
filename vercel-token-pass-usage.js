@@ -13,13 +13,16 @@
  * Optional env:
  *   REFRESH_MINUTES             default 30, clamped to 15...240
  *   VERCEL_CREDITS_URL          override the credits endpoint
+ *   VERCEL_SCOPE                Vercel username or team slug for the console
+ *                               link; when empty, Vercel resolves the current
+ *                               team via the /d?to= deep link
  */
 
 const DEFAULT_CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
 const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const CONSOLE_URL = 'https://vercel.com/dashboard/ai-gateway';
+const DEFAULT_CONSOLE_URL = 'https://vercel.com/d?to=' + encodeURIComponent('/[team]/~/ai-gateway');
 const ENV_KEY = 'VERCEL_AI_GATEWAY_API_KEY';
 const DEFAULT_REFRESH_MINUTES = 30;
 const MIN_REFRESH_MINUTES = 15;
@@ -119,10 +122,11 @@ async function renderWidget(ctx) {
   );
   const now = Date.now();
   const refreshAfter = new Date(now + refreshMinutes * 60000).toISOString();
+  const consoleUrl = buildConsoleUrl(env);
   const snapshot = await loadSnapshot(ctx, key, env);
 
   if (!snapshot.usage) {
-    return renderError(family, snapshot.error || 'http', refreshAfter);
+    return renderError(family, snapshot.error || 'http', refreshAfter, consoleUrl);
   }
 
   if (family === 'accessoryInline') {
@@ -135,7 +139,14 @@ async function renderWidget(ctx) {
     return renderAccessoryRectangular(snapshot);
   }
 
-  return renderHomeWidget(family, snapshot, refreshAfter);
+  return renderHomeWidget(family, snapshot, refreshAfter, consoleUrl);
+}
+
+function buildConsoleUrl(env) {
+  const scope = String(env.VERCEL_SCOPE || '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  return scope ? 'https://vercel.com/' + encodeURIComponent(scope) + '/~/ai-gateway' : DEFAULT_CONSOLE_URL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,9 +403,9 @@ function writeCache(ctx, snapshot) {
 /* Main widget                                                         */
 /* ------------------------------------------------------------------ */
 
-function renderHomeWidget(family, snapshot, refreshAfter) {
+function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl) {
   if (snapshot.usage.noPass) {
-    return renderNoPass(family, snapshot, refreshAfter);
+    return renderNoPass(family, snapshot, refreshAfter, consoleUrl);
   }
 
   const small = family === 'systemSmall';
@@ -439,7 +450,7 @@ function renderHomeWidget(family, snapshot, refreshAfter) {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: CONSOLE_URL,
+    url: consoleUrl,
     children: [
       {
         type: 'stack',
@@ -677,7 +688,7 @@ function warningText(warning, small) {
 /* No active Token Pass                                                */
 /* ------------------------------------------------------------------ */
 
-function renderNoPass(family, snapshot, refreshAfter) {
+function renderNoPass(family, snapshot, refreshAfter, consoleUrl) {
   const small = family === 'systemSmall';
   const balance = snapshot.usage.balance;
   const hasBalance = balance !== null && balance !== undefined && isFinite(balance);
@@ -739,7 +750,7 @@ function renderNoPass(family, snapshot, refreshAfter) {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: CONSOLE_URL,
+    url: consoleUrl,
     children: [
       {
         type: 'stack',
@@ -973,7 +984,7 @@ function renderFatal(family, error) {
   };
 }
 
-function renderError(family, errorKey, refreshAfter) {
+function renderError(family, errorKey, refreshAfter, consoleUrl) {
   const meta = ERROR_META[errorKey] || ERROR_META.http;
 
   if (family === 'accessoryInline') {
@@ -1035,7 +1046,7 @@ function renderError(family, errorKey, refreshAfter) {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: CONSOLE_URL,
+    url: consoleUrl,
     children: [
       {
         type: 'stack',

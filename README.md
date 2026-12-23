@@ -38,7 +38,7 @@
 
 ## 获取 API Key
 
-1. 打开 <https://vercel.com/dashboard/ai-gateway>
+1. 打开 `https://vercel.com/用户名/~/ai-gateway`（把「用户名」换成你的 Vercel 用户名或 Team slug）
 2. 进入 **API Keys**，创建一个 AI Gateway API Key 并复制
 
 关于 Key 类型：
@@ -103,6 +103,7 @@ modules:
 | `VERCEL_AI_GATEWAY_API_KEY` | 是 | — | 标准 Vercel AI Gateway API Key |
 | `REFRESH_MINUTES` | 否 | `30` | 刷新间隔，范围 15–240 分钟 |
 | `VERCEL_CREDITS_URL` | 否 | 自动 | 额度接口地址，仅在接口变化时覆盖 |
+| `VERCEL_SCOPE` | 否 | 自动 | Vercel 用户名或 Team slug；填写后点按小组件会打开 `https://vercel.com/<scope>/~/ai-gateway`，不填则使用自动定位当前团队的深链 |
 
 至少添加：
 

@@ -13,7 +13,7 @@ const now = Date.now();
 const iso = (ms) => new Date(now + ms).toISOString();
 
 const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
-const CONSOLE_URL = 'https://vercel.com/dashboard/ai-gateway';
+const CONSOLE_URL = 'https://vercel.com/d?to=%2F%5Bteam%5D%2F~%2Fai-gateway';
 const CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
 function windowFixture(overrides = {}) {
@@ -294,6 +294,11 @@ await expect('medium: shows 5h + monthly usage, amounts, resets, no extra balanc
   assert(dsl.children[0].backgroundGradient, 'missing card background');
   assert(collectImages(dsl).includes('sf-symbol:triangle.fill'), 'missing brand icon');
   assert(!texts.includes('缓存'), 'fresh response must not be stale');
+
+  const scoped = await widget(
+    createCtx({ env: { VERCEL_SCOPE: 'acme-team' }, response: response(200, passBody()) })
+  );
+  assert(scoped.url === 'https://vercel.com/acme-team/~/ai-gateway', `unexpected scoped url ${scoped.url}`);
 });
 
 await expect('small: compact rows, no relative date, no per-row reset in top line', async () => {

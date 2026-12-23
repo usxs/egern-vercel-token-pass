@@ -5,6 +5,8 @@
 #    https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-token-pass.module.yaml
 # 2. 在模块的 Env 中填 VERCEL_AI_GATEWAY_API_KEY（标准 AI Gateway API
 #    Key；Token Pass 专属 Key 无法读取 /v1/credits）。
+#    可选填 VERCEL_SCOPE（Vercel 用户名或 Team slug），点按小组件时直接打开
+#    https://vercel.com/<scope>/~/ai-gateway；不填则自动定位当前团队。
 # 3. 到小组件页面添加「Vercel Token Pass」。
 #
 # 不要把 API Key 写进本文件。
