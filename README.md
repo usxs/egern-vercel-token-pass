@@ -1,12 +1,12 @@
 # Vercel Token Pass 用量 · Egern 小组件
 
-在 iPhone / iPad 主屏幕或锁定屏幕查看 Vercel **Token Pass** 的 **5 小时窗口**和**每月额度**。
+在 iPhone / iPad 主屏幕或锁定屏幕查看 Vercel **Token Pass** 的 **5 小时窗口**和**每月额度**；还可以选择常用模型，把额度直接换算成该模型的等值美元。
 
 数据来自 Vercel AI Gateway 的额度接口，只读，不会修改任何内容。
 
 <img src="preview.jpeg" width="420" alt="Egern 小组件预览">
 
-> 预览图由本地 DSL 渲染器生成，包含中号 / 小号、浅色 / 深色、Token Pass Plus、无 Pass、额度用尽、缓存、未配置 Key 和锁屏尺寸等状态。真实字体和间距以 iOS 渲染为准。
+> 预览图由本地 DSL 渲染器生成，包含中号 / 小号、浅色 / 深色、Token Pass Plus、无 Pass、额度用尽、缓存、未配置 Key、模型等值折算和锁屏尺寸等状态。真实字体和间距以 iOS 渲染为准。
 
 ## 功能
 
@@ -20,7 +20,8 @@
   - `90%–99%` 红色
   - `≥ 100%` 深红色
 - 中号显示每档的重置倒计时；小号在金额下方显示紧凑倒计时
-- **Token Pass Plus** 自动识别：只有每月额度，不显示 5 小时行
+- **模型等值折算**（`TOKEN_PASS_MODEL` 下拉框）：可选 8 个 Token Pass 支持的热门模型；选中后卡片上的金额全部替换为该模型的等值美元，百分比、进度条和倒计时保持不变；选「不折算」或不设置时显示原始额度
+- **Token Pass / Token Pass Plus** 自动识别：只有每月额度、没有 5 小时窗口的版本显示为 Plus，并按 Plus 的额度自动折算，包括首月按天折算后低于 `$15` 的情况；Plus 不显示 5 小时行
 - **没有生效中的 Token Pass** 时，卡片改为显示 **AI Gateway 余额**（余额为 `$0.00` 也照常显示）；有 Pass 时不显示余额
 - 月度额度用尽时自动隐藏没有意义的 5 小时行
 - 5 小时窗口尚未开始（`used` 为 `0` 且没有开始 / 重置时间）时显示 `0%` 和「空闲」
@@ -50,8 +51,21 @@
 Token Pass 规则参考官方文档：<https://vercel.com/docs/ai-gateway/token-pass>。简单说：
 
 - Token Pass `$5 / 月`：5 小时窗口上限为月度额度的 20%（即 `$1.00`），首次请求后开始计时
-- Token Pass Plus `$20 / 月`：没有 5 小时窗口，只有每月额度
+- Token Pass Plus `$20 / 月`：没有 5 小时窗口，只有每月额度；订阅首月的首个账单周期会按剩余天数折算额度
+- 两种订阅都可在 Hobby 和 Pro 团队上购买，账单按团队共享
 - 未用完的额度在账单周期结束时过期
+
+Token Pass 的额度可以在支持的热门模型之间共享使用，不同模型消耗速度不同。换算成**满月额度的等值美元**如下：
+
+| 模型 | Token Pass `$5` | Token Pass Plus `$20` |
+| --- | --- | --- |
+| GLM 5.3 | `$100` | `$200` |
+| DeepSeek V4.1 Flash（含 1017 / 1214） | `$50` | `$100` |
+| Kimi K3、Kimi K3.1 Pro | `$25` | `$50` |
+| GLM 5.3 Flash | `$25` | `$50` |
+| Amazon Ergo 1.0 | `$25` | `$50` |
+
+例如 Token Pass 直接剩余 `$3.75`（占满月 `$5` 的 75%）：选 GLM 5.3 时显示 `$75.00 剩余 / $100.00`；选 DeepSeek V4.1 Flash 时显示 `$37.50 剩余 / $50.00`。5 小时窗口同样按所选模型折算。Plus 的满月等值额度是 Token Pass 的两倍，但它每月付 `$20`，所以同样百分比下换算倍数只有 Token Pass 的一半。
 
 Key 只放在 Egern 的 Env 中，**不要**写进脚本文件，也不要把带 Key 的截图或配置发到公开仓库。
 
@@ -101,6 +115,7 @@ modules:
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `VERCEL_AI_GATEWAY_API_KEY` | 是 | — | 标准 Vercel AI Gateway API Key |
+| `TOKEN_PASS_MODEL` | 否 | `不折算` | 等值折算模型；模块会渲染成下拉选择框，可选「不折算」或 8 个支持的热门模型 |
 | `REFRESH_MINUTES` | 否 | `30` | 刷新间隔，范围 15–240 分钟 |
 | `VERCEL_CREDITS_URL` | 否 | 自动 | 额度接口地址，仅在接口变化时覆盖 |
 | `VERCEL_SCOPE` | 否 | 自动 | Vercel 用户名或 Team slug；填写后点按小组件会打开 `https://vercel.com/<scope>/~/ai-gateway`，不填则使用自动定位当前团队的深链 |
@@ -112,6 +127,16 @@ VERCEL_AI_GATEWAY_API_KEY = 你的 Key
 ```
 
 优先级：模块 Env > 小组件 Env > 脚本 Env。建议直接填在模块 Env，所有尺寸共用。
+
+模块 YAML 已包含 `env_schema`，Egern 会据此自动生成环境变量输入框和 `TOKEN_PASS_MODEL` 下拉框；直接改主配置 YAML 时，在 `env` 下写模型名称即可：
+
+```yaml
+env:
+  VERCEL_AI_GATEWAY_API_KEY: "你的 Key"
+  TOKEN_PASS_MODEL: "DeepSeek V4.1 Flash"
+```
+
+如果你的 Egern 版本没有显示下拉框，手动添加 `TOKEN_PASS_MODEL`，值填下面列表里的模型全名或 ID；留空、填 `不折算` 或填了无法识别的值都会回到原始额度显示。
 
 ### 3. 添加模块小组件
 
@@ -153,6 +178,32 @@ VERCEL_AI_GATEWAY_API_KEY = 你的 Key
 ### `VERCEL_AI_GATEWAY_API_KEY`
 
 必填。标准 AI Gateway API Key。脚本会去掉首尾空格后以 `Authorization: Bearer <Key>` 发送。
+
+### `TOKEN_PASS_MODEL`
+
+默认 `不折算`。选择某个模型后，卡片上的额度金额会按该模型换算成等值美元，百分比、进度条和重置倒计时不变：
+
+```text
+所选模型等值美元 = 原始美元 × 满月等值额度 ÷ 满月价格
+```
+
+- Token Pass：满月价格 `$5`，例如 GLM 5.3 的满月等值额度为 `$100`，换算倍率是 20 倍
+- Token Pass Plus：满月价格 `$20`，满月等值额度是 Token Pass 的两倍（GLM 5.3 为 `$200`），换算倍率是 10 倍
+- 5 小时窗口金额、每月已用 / 剩余 / 授予金额、旧格式的剩余金额都会一起折算
+- 没有生效中的 Token Pass 时显示的 AI Gateway 余额不会折算
+
+下拉选项（共 8 个模型，另加默认的「不折算」）：
+
+| 显示名称 | 模型 ID |
+| --- | --- |
+| GLM 5.3 | `zai/glm-5.3` |
+| GLM 5.3 Flash | `zai/glm-5.3-flash` |
+| Kimi K3 | `moonshotai/kimi-k3` |
+| Kimi K3.1 Pro | `moonshotai/kimi-k3.1-pro` |
+| DeepSeek V4.1 Flash | `deepseek/deepseek-v4.1-flash` |
+| DeepSeek V4.1 Flash 1017 | `deepseek/deepseek-v4.1-flash-1017` |
+| DeepSeek V4.1 Flash 1214 | `deepseek/deepseek-v4.1-flash-1214` |
+| Amazon Ergo 1.0 | `amazon/ergo-1.0` |
 
 ### `REFRESH_MINUTES`
 
@@ -206,11 +257,12 @@ Accept: application/json
 - **每月已用** = `(token_pass.granted - token_pass.remaining) / token_pass.granted`
 - 百分比是**已用**而不是剩余；超过 100% 按 100% 显示
 - 接口里的金额是字符串，脚本会严格校验后转成数字
-- `token_pass.window` 为 `null` 且 `granted >= 15` 时识别为 **Token Pass Plus**
+- `token_pass.window` 为 `null` 且 `granted > 0` 时识别为 **Token Pass Plus**；标准 Token Pass 始终返回窗口对象，因此这也适用于首月按天折算后 `granted` 低于 `$15` 的 Plus
 - `token_pass` 为 `null`，或不存在但存在 `balance` 时识别为**没有生效中的 Token Pass**，显示 `balance`
 - `remaining <= 0` 时视为月度已用尽：隐藏 5 小时行，每月显示 `100%` 和「已用尽」
-- 响应没有 `granted` 时（旧格式或字段缺失），每月只显示 `remaining` 金额，不画进度条
-- 5 小时窗口缺失或字段非法导致无法解析时按「接口已变化」处理，避免展示错误数值
+- 响应没有 `granted` 时（旧格式或字段缺失），每月只显示 `remaining` 金额，不画进度条；注意 `token_pass.window === null` 且缺少 `granted` 时会被当作旧版 Token Pass，而不是 Plus
+- 5 小时窗口对象缺失或字段非法导致无法解析时按「接口已变化」处理，避免展示错误数值
+- 设置了 `TOKEN_PASS_MODEL` 时，金额按 `原始金额 × 模型满月等值额度 ÷ 满月价格` 折算：Token Pass 除以 `5`，Plus 除以 `20`；百分比仍由原始金额计算
 - 成功数据缓存 7 天，用于网络错误、超时、`429`、`5xx`、接口结构不符时显示「缓存」
 - `401` / `403` / `404` / 其他 `4xx` 不使用缓存回退，直接显示对应错误
 - Key 只发送给 `ai-gateway.vercel.sh`（或你设置的 `VERCEL_CREDITS_URL`）；脚本没有其他网络请求，也不会上报使用数据
@@ -241,11 +293,15 @@ Accept: application/json
 
 模块里把 generic 脚本超时设为 20 秒，脚本内部 HTTP 超时是 8 秒。如果网络经常很慢，可以把模块 YAML 里的 `timeout` 调大，不需要改脚本。
 
+换算后的金额是所选模型的**等值额度**，用于估算该模型还能用多少，不代表 API 返回值直接变成了该模型的 token 数；实际消耗还受输入、缓存输入和输出 token 的各自单价影响。
+
 ## 显示规则与自定义
 
 - 脚本顶部的 `COLOR` 是浅色 / 深色配色
 - `toneOf()` 是颜色阈值（`70` / `90` / `100`）
 - 档位名称在 `parseCredits()` 里（`5 小时` / `每月`）
+- 模型列表和满月等值额度在脚本顶部的 `MODELS` 里；修改或增删模型时，同步更新模块 YAML 的 `TOKEN_PASS_MODEL.options`
+- 版本识别也在 `parseCredits()` 里：有 5 小时窗口是 Token Pass，无窗口且有正数 `granted` 是 Token Pass Plus
 - 错误文案在 `ERROR_META`
 - 改刷新：优先用 `REFRESH_MINUTES`，不要直接改脚本里的默认值
 - 不要改字段名（`token_pass` / `granted` / `remaining` / `window` / `limit` / `used`），它们对应接口结构
@@ -265,11 +321,13 @@ node test/preview.mjs
 # 打开 test/preview.html
 ```
 
-当前测试覆盖（36 项）：
+当前测试覆盖（47 项）：
 
 - 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`
 - 5 小时与每月百分比、金额明细、重置倒计时格式、空闲窗口、超限截断
-- Token Pass Plus（中号 / 小号 / 锁屏）
+- Token Pass / Token Pass Plus 自动识别（包括每月额度被按天折算后低于 `$15` 的 Plus）与 Plus 的额度倍率
+- 模型等值折算：Token Pass、Plus、按天折算、全部 8 个模型、按名称 / ID / 短 ID 匹配、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
+- 模块 YAML 的 `env_schema` 下拉选项与脚本模型列表一致
 - 额度用尽（`remaining` 为 0 或负数）隐藏 5 小时行
 - 无 Pass 时显示余额（含 `$0.00`、余额缺失、`token_pass` 缺失）
 - 旧格式（无 `granted`）、月度缺失警告、非法字段不产生 `NaN`
@@ -283,7 +341,7 @@ node test/preview.mjs
 
 ```text
 egern-vercel-token-pass/
-├── vercel-token-pass.module.yaml  # 模块定义：scriptings + widgets
+├── vercel-token-pass.module.yaml  # 模块定义：scriptings + widgets + env_schema
 ├── vercel-token-pass-usage.js     # 小组件脚本（由模块引用）
 ├── README.md                      # 本文件
 ├── LICENSE                        # MIT

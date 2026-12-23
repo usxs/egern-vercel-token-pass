@@ -359,6 +359,18 @@ await addHome('小号 · 未配置 Key · 深色', 'systemSmall', null, true, {
   env: { VERCEL_AI_GATEWAY_API_KEY: '' },
 });
 await addHome('中号 · 网络不可用 · 深色', 'systemMedium', 'offline', true);
+await addHome('中号 · GLM 5.3 等值折算 · 浅色', 'systemMedium', passBody, false, {
+  env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
+});
+await addHome('小号 · DeepSeek 1214 等值折算 · 浅色', 'systemSmall', passBody, false, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214' },
+});
+await addHome('中号 · Plus · DeepSeek 折算 · 深色', 'systemMedium', plusBody, true, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash' },
+});
+await addHome('小号 · Plus · GLM 5.3 折算 · 浅色', 'systemSmall', plusBody, false, {
+  env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
+});
 
 async function lockItem(caption, className, family, body) {
   const dsl = await renderDsl(family, body);
@@ -386,7 +398,7 @@ const html = `<!doctype html>
 </head>
 <body>
   <h1>Vercel Token Pass · Egern Widget</h1>
-  <div class="sub">本地 DSL 预览 · 中号 364 × 170 / 小号 170 × 170 · 数值为模拟数据</div>
+  <div class="sub">本地 DSL 预览 · 中号 364 × 170 / 小号 170 × 170 · 数值为模拟数据 · 支持按模型等值折算</div>
   <div class="grid">
     ${cards.join('\n    ')}
   </div>

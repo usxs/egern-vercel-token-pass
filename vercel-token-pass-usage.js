@@ -11,6 +11,8 @@
  *                               Token Pass-scoped key)
  *
  * Optional env:
+ *   TOKEN_PASS_MODEL            selected model for equivalent-USD display;
+ *                               empty or 不折算 shows the raw pass amounts
  *   REFRESH_MINUTES             default 30, clamped to 15...240
  *   VERCEL_CREDITS_URL          override the credits endpoint
  *   VERCEL_SCOPE                Vercel username or team slug for the console
@@ -24,9 +26,25 @@ const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_CONSOLE_URL = 'https://vercel.com/d?to=' + encodeURIComponent('/[team]/~/ai-gateway');
 const ENV_KEY = 'VERCEL_AI_GATEWAY_API_KEY';
+const ENV_MODEL = 'TOKEN_PASS_MODEL';
+const MODEL_OFF_LABEL = '不折算';
 const DEFAULT_REFRESH_MINUTES = 30;
 const MIN_REFRESH_MINUTES = 15;
 const MAX_REFRESH_MINUTES = 240;
+
+// Full-month list-price allowance covered by Token Pass ($5) for each featured
+// model. Token Pass Plus ($20) covers twice as much. Keep this list in sync
+// with the TOKEN_PASS_MODEL picker options in the module YAML.
+const MODELS = [
+  { id: 'zai/glm-5.3', name: 'GLM 5.3', equivalent: 100 },
+  { id: 'zai/glm-5.3-flash', name: 'GLM 5.3 Flash', equivalent: 25 },
+  { id: 'moonshotai/kimi-k3', name: 'Kimi K3', equivalent: 25 },
+  { id: 'moonshotai/kimi-k3.1-pro', name: 'Kimi K3.1 Pro', equivalent: 25 },
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', equivalent: 50 },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', equivalent: 50 },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', equivalent: 50 },
+  { id: 'amazon/ergo-1.0', name: 'Amazon Ergo 1.0', equivalent: 25 },
+];
 
 const COLOR = {
   bgTop: { light: '#FFFFFF', dark: '#0B1016' },
@@ -123,6 +141,7 @@ async function renderWidget(ctx) {
   const now = Date.now();
   const refreshAfter = new Date(now + refreshMinutes * 60000).toISOString();
   const consoleUrl = buildConsoleUrl(env);
+  const model = resolveModel(env[ENV_MODEL]);
   const snapshot = await loadSnapshot(ctx, key, env);
 
   if (!snapshot.usage) {
@@ -130,16 +149,16 @@ async function renderWidget(ctx) {
   }
 
   if (family === 'accessoryInline') {
-    return renderAccessoryInline(snapshot);
+    return renderAccessoryInline(snapshot, model);
   }
   if (family === 'accessoryCircular') {
-    return renderAccessoryCircular(snapshot);
+    return renderAccessoryCircular(snapshot, model);
   }
   if (family === 'accessoryRectangular') {
-    return renderAccessoryRectangular(snapshot);
+    return renderAccessoryRectangular(snapshot, model);
   }
 
-  return renderHomeWidget(family, snapshot, refreshAfter, consoleUrl);
+  return renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model);
 }
 
 function buildConsoleUrl(env) {
@@ -330,8 +349,11 @@ function parseCredits(body) {
     return null;
   }
 
+  // Token Pass Plus never has a 5-hour window. A Token Pass always returns a
+  // window object (idle or active), so the absence of the window identifies
+  // Plus even when its first-period allowance is prorated below $15.
   const hasWindow = rawWindow !== null;
-  const plan = !hasWindow && granted !== null && granted >= 15 ? 'Token Pass Plus' : 'Token Pass';
+  const plan = !hasWindow && granted !== null && granted > 0 ? 'Token Pass Plus' : 'Token Pass';
 
   return {
     noPass: false,
@@ -403,7 +425,7 @@ function writeCache(ctx, snapshot) {
 /* Main widget                                                         */
 /* ------------------------------------------------------------------ */
 
-function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl) {
+function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model) {
   if (snapshot.usage.noPass) {
     return renderNoPass(family, snapshot, refreshAfter, consoleUrl);
   }
@@ -411,20 +433,23 @@ function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl) {
   const small = family === 'systemSmall';
   const usage = snapshot.usage;
   const rows = [];
+  // Two rows plus a model footnote are tight in the medium card; reclaim a
+  // little vertical space there so the default (no model) layout stays intact.
+  const denseModelRows = !!model && !small && usage.tiers.length > 1;
 
   for (let i = 0; i < usage.tiers.length; i++) {
-    rows.push(renderTierRow(usage.tiers[i], small));
+    rows.push(renderTierRow(usage.tiers[i], small, usage, model));
   }
 
   const children = [
     { type: 'spacer', flex: 1 },
     renderHeader(snapshot, small),
-    fixedSpacer(small ? 8 : 11),
+    fixedSpacer(small ? 8 : denseModelRows ? 8 : 11),
     {
       type: 'stack',
       direction: 'column',
       alignItems: 'start',
-      gap: 12,
+      gap: denseModelRows ? 9 : 12,
       children: rows,
     },
   ];
@@ -443,6 +468,11 @@ function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl) {
         1
       )
     );
+  }
+  if (model) {
+    const hasOtherNote = !!(usage.warning || isPlus(usage));
+    children.push(fixedSpacer(hasOtherNote ? (small ? 3 : 4) : small ? 6 : 5));
+    children.push(text('按 ' + model.name + ' 等值折算', small ? 8.5 : 9, 'medium', COLOR.muted, 1));
   }
   children.push({ type: 'spacer', flex: 1 });
 
@@ -566,7 +596,7 @@ function renderHeader(snapshot, small) {
   };
 }
 
-function renderTierRow(tier, small) {
+function renderTierRow(tier, small, usage, model) {
   const legacy = tier.percent === null || tier.percent === undefined;
   const tone = toneOf(tier);
   const color = toneColor(tone);
@@ -582,7 +612,16 @@ function renderTierRow(tier, small) {
   }
 
   if (legacy) {
-    topChildren.push(text(formatMoney(Math.max(tier.remaining, 0)) + ' 剩余', small ? 11 : 11.5, 'bold', COLOR.muted, 1, 'Menlo'));
+    topChildren.push(
+      text(
+        formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余',
+        small ? 11 : 11.5,
+        'bold',
+        COLOR.muted,
+        1,
+        'Menlo'
+      )
+    );
   } else {
     topChildren.push(text('已用', small ? 9 : 9.5, 'regular', COLOR.faint, 1));
     topChildren.push(fixedSpacer(1));
@@ -610,14 +649,14 @@ function renderTierRow(tier, small) {
       alignItems: 'center',
       gap: 4,
       children: [
-        text(amountLeft(tier, legacy), 8, 'medium', COLOR.faint, 1, 'Menlo'),
+        text(amountLeft(tier, legacy, usage, model), 8, 'medium', COLOR.faint, 1, 'Menlo'),
         { type: 'spacer' },
         text(resetShortPhrase(tier), 8, 'regular', resetColor(tone), 1),
       ],
     });
   } else {
-    const right = amountRight(tier, legacy);
-    const subChildren = [text(amountLeft(tier, legacy), 9, 'medium', COLOR.faint, 1, 'Menlo')];
+    const right = amountRight(tier, legacy, usage, model);
+    const subChildren = [text(amountLeft(tier, legacy, usage, model), 9, 'medium', COLOR.faint, 1, 'Menlo')];
     if (right) {
       subChildren.push({ type: 'spacer' });
       subChildren.push(
@@ -649,30 +688,40 @@ function renderTierRow(tier, small) {
   };
 }
 
-function amountLeft(tier, legacy) {
+function amountLeft(tier, legacy, usage, model) {
   if (legacy) {
-    return formatMoney(Math.max(tier.remaining, 0)) + ' 剩余';
+    return formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余';
   }
   if (tier.key === 'fiveHour') {
-    return formatMoney(tier.used) + ' / ' + formatMoney(tier.limit);
+    return (
+      formatMoney(convertAmount(tier.used, usage, model)) +
+      ' / ' +
+      formatMoney(convertAmount(tier.limit, usage, model))
+    );
   }
   if (tier.granted !== null && tier.granted !== undefined) {
-    return formatMoney(Math.max(tier.remaining, 0)) + ' 剩余 / ' + formatMoney(tier.granted);
+    return (
+      formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) +
+      ' 剩余 / ' +
+      formatMoney(convertAmount(tier.granted, usage, model))
+    );
   }
-  return formatMoney(Math.max(tier.remaining, 0)) + ' 剩余';
+  return formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余';
 }
 
-function amountRight(tier, legacy) {
+function amountRight(tier, legacy, usage, model) {
   if (legacy) return '';
   if (tier.key === 'fiveHour') {
-    return formatMoney(Math.max(tier.limit - tier.used, 0)) + ' 可用';
+    return (
+      formatMoney(Math.max(convertAmount(tier.limit - tier.used, usage, model), 0)) + ' 可用'
+    );
   }
   if (tier.remaining <= 0) {
     return '已用尽';
   }
   if (tier.granted !== null && tier.granted !== undefined) {
     const spent = Math.min(Math.max(tier.granted - tier.remaining, 0), tier.granted);
-    return formatMoney(spent) + ' 已用';
+    return formatMoney(convertAmount(spent, usage, model)) + ' 已用';
   }
   return '';
 }
@@ -793,7 +842,7 @@ function balancePill(balance, compact) {
 /* Lock screen (bonus sizes)                                           */
 /* ------------------------------------------------------------------ */
 
-function renderAccessoryInline(snapshot) {
+function renderAccessoryInline(snapshot, model) {
   const usage = snapshot.usage;
   let label = '';
 
@@ -807,7 +856,11 @@ function renderAccessoryInline(snapshot) {
     const values = [];
     for (let i = 0; i < usage.tiers.length; i++) {
       const tier = usage.tiers[i];
-      values.push(tier.percent === null || tier.percent === undefined ? formatMoney(tier.remaining) : formatPercent(tier));
+      values.push(
+        tier.percent === null || tier.percent === undefined
+          ? formatMoney(convertAmount(tier.remaining, usage, model))
+          : formatPercent(tier)
+      );
     }
     label = (isPlus(usage) ? 'Token Pass+ ' : 'Token Pass ') + values.join(' / ');
   }
@@ -827,7 +880,7 @@ function renderAccessoryInline(snapshot) {
   };
 }
 
-function renderAccessoryCircular(snapshot) {
+function renderAccessoryCircular(snapshot, model) {
   const usage = snapshot.usage;
 
   if (usage.noPass) {
@@ -849,7 +902,14 @@ function renderAccessoryCircular(snapshot) {
     const legacy = usage.tiers[0];
     return circularStack([
       text('Token Pass', 7.5, 'semibold', COLOR.muted, 1),
-      text(formatMoney(Math.max(legacy.remaining, 0)), 12.5, 'bold', COLOR.ink, 1, 'Menlo'),
+      text(
+        formatMoney(Math.max(convertAmount(legacy.remaining, usage, model), 0)),
+        12.5,
+        'bold',
+        COLOR.ink,
+        1,
+        'Menlo'
+      ),
       text(legacy.label, 7.5, 'medium', COLOR.muted, 1),
     ]);
   }
@@ -878,7 +938,7 @@ function circularStack(children) {
   };
 }
 
-function renderAccessoryRectangular(snapshot) {
+function renderAccessoryRectangular(snapshot, model) {
   const usage = snapshot.usage;
   const rows = [];
 
@@ -904,7 +964,14 @@ function renderAccessoryRectangular(snapshot) {
     const rowChildren = [
       text(tier.label, 10, 'semibold', COLOR.ink, 1),
       legacy
-        ? text(formatMoney(Math.max(tier.remaining, 0)) + ' 剩', 10, 'bold', COLOR.muted, 1, 'Menlo')
+        ? text(
+            formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩',
+            10,
+            'bold',
+            COLOR.muted,
+            1,
+            'Menlo'
+          )
         : text(formatPercent(tier), 10, 'bold', toneColor(toneOf(tier)), 1, 'Menlo'),
       { type: 'spacer' },
       text(resetShortPhrase(tier), 9, 'regular', COLOR.muted, 1),
@@ -1164,6 +1231,33 @@ function progressBar(percent, color, height) {
 
 function isPlus(usage) {
   return !!(usage && usage.plan === 'Token Pass Plus');
+}
+
+function resolveModel(value) {
+  const raw = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  if (!raw || raw === MODEL_OFF_LABEL || raw === 'off' || raw === 'none') return null;
+  for (let i = 0; i < MODELS.length; i++) {
+    const model = MODELS[i];
+    const id = model.id.toLowerCase();
+    if (raw === model.name.toLowerCase() || raw === id || raw === id.split('/').pop()) {
+      return model;
+    }
+  }
+  return null;
+}
+
+// Equivalent list-price USD per nominal allowance USD. Token Pass ($5) covers
+// 20x its monthly fee on GLM 5.3, 10x on DeepSeek, 5x on Kimi/Ergo/GLM Flash;
+// Plus ($20) covers twice the model allowance, i.e. exactly half the multiplier.
+function conversionFactor(usage, model) {
+  if (!model || !usage || usage.noPass) return 1;
+  return model.equivalent * (isPlus(usage) ? 0.1 : 0.2);
+}
+
+function convertAmount(amount, usage, model) {
+  if (amount === null || amount === undefined || !isFinite(amount)) return amount;
+  const factor = conversionFactor(usage, model);
+  return factor === 1 ? amount : amount * factor;
 }
 
 function toneOf(tier) {

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const sourcePath = join(here, '..', 'vercel-token-pass-usage.js');
 const source = await readFile(sourcePath, 'utf8');
+const yamlSource = await readFile(join(here, '..', 'vercel-token-pass.module.yaml'), 'utf8');
 
 const runnable = source.replace('export default async function', 'async function __widget');
 const widget = new Function(runnable + '\nreturn __widget;')();
@@ -419,6 +420,215 @@ await expect('partial payload: monthly unreadable keeps 5h row with warning', as
 
   const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.missingMonthly) })));
   assertIncludes(small, ['5 小时', '25%', '月度余额不可读'], 'missingMonthly small');
+});
+
+/* ------------------------------------------------------------------ */
+/* Model conversion                                                    */
+/* ------------------------------------------------------------------ */
+
+const modelOptions = [
+  'GLM 5.3',
+  'GLM 5.3 Flash',
+  'Kimi K3',
+  'Kimi K3.1 Pro',
+  'DeepSeek V4.1 Flash',
+  'DeepSeek V4.1 Flash 1017',
+  'DeepSeek V4.1 Flash 1214',
+  'Amazon Ergo 1.0',
+];
+
+function modelEnv(value) {
+  return { TOKEN_PASS_MODEL: value };
+}
+
+await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 8 models + 不折算', async () => {
+  const match = yamlSource.match(/  TOKEN_PASS_MODEL:\n([\s\S]*?)\n  [A-Z_]+:/);
+  assert(match, 'TOKEN_PASS_MODEL schema missing from module YAML');
+  const block = match[1];
+  assert(block.includes('name: 折算模型'), 'picker name missing');
+  assert(block.includes('default_value: "不折算"'), 'picker default_value missing');
+  const options = [...block.matchAll(/^      - "(.+)"$/gm)].map((m) => m[1]);
+  assert(
+    JSON.stringify(options) === JSON.stringify(['不折算', ...modelOptions]),
+    `picker options mismatch: ${JSON.stringify(options)}`
+  );
+  for (const key of ['VERCEL_AI_GATEWAY_API_KEY', 'VERCEL_SCOPE', 'REFRESH_MINUTES', 'VERCEL_CREDITS_URL']) {
+    assert(yamlSource.includes(`  ${key}:\n`), `env_schema missing ${key}`);
+  }
+});
+
+await expect('Token Pass + GLM 5.3: every home amount converts to equivalent USD', async () => {
+  const mediumDsl = await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
+  validate(mediumDsl, 'root', 'systemMedium');
+  const medium = collectText(mediumDsl);
+  assertIncludes(medium, ['25%', '$5.00 / $20.00', '$15.00 可用', '$75.00 剩余 / $100.00', '$25.00 已用', '按 GLM 5.3 等值折算'], 'GLM medium');
+  assertExcludes(medium, ['$0.25 / $1.00', '$3.75 剩余 / $5.00', '$1.25 已用'], 'GLM medium');
+  assert(!medium.some((t) => t.includes('38.57')), 'balance should stay hidden');
+
+  const smallDsl = await widget(createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
+  validate(smallDsl, 'root', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['25%', '$5.00 / $20.00', '$75.00 剩余 / $100.00', '按 GLM 5.3 等值折算'], 'GLM small');
+  assert(!small.includes('$15.00 可用'), 'small should not include right-side amounts');
+});
+
+await expect('Token Pass Plus: auto-detected with or without window and uses the Plus allowance', async () => {
+  const glm = collectText(
+    await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, plusBody()) }))
+  );
+  assertIncludes(glm, ['PLUS', '37.5%', '$125.00 剩余 / $200.00', '$75.00 已用', 'Token Pass Plus 不含 5 小时限制', '按 GLM 5.3 等值折算'], 'Plus GLM');
+  assert(glm.filter((t) => t === '已用').length === 1, 'Plus GLM should render exactly one usage row');
+  assert(!glm.includes('5 小时'), 'Plus GLM should have no 5h row');
+
+  const deepseek = collectText(
+    await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, plusBody()) }))
+  );
+  assertIncludes(deepseek, ['37.5%', '$62.50 剩余 / $100.00', '$37.50 已用', '按 DeepSeek V4.1 Flash 等值折算'], 'Plus DeepSeek');
+
+  // First-period Plus can be prorated below $15; a null window still identifies Plus.
+  const proratedPlus = passBody({
+    pass: { granted: '6.00', remaining: '4.00', window: null },
+  });
+  const proratedDsl = await widget(
+    createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, proratedPlus) })
+  );
+  validate(proratedDsl, 'root', 'systemMedium');
+  const prorated = collectText(proratedDsl);
+  assertIncludes(prorated, ['PLUS', '33.3%', '$20.00 剩余 / $30.00', '$10.00 已用', 'Token Pass Plus 不含 5 小时限制', '按 DeepSeek V4.1 Flash 等值折算'], 'prorated Plus');
+  assert(!prorated.includes('5 小时'), 'prorated Plus must not render a 5h row');
+});
+
+await expect('Token Pass prorated allowance keeps Token Pass multiplier', async () => {
+  const proratedPass = passBody({
+    pass: {
+      granted: '2.50',
+      remaining: '2.00',
+      window: windowFixture({ limit: '0.50', used: '0.10' }),
+    },
+  });
+  const dsl = await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, proratedPass) }));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '每月', '20%', '$2.00 / $10.00', '$8.00 可用', '$40.00 剩余 / $50.00', '$10.00 已用', '按 GLM 5.3 等值折算'], 'prorated Token Pass');
+  assert(!texts.includes('PLUS'), 'prorated Token Pass must not be labeled PLUS');
+});
+
+await expect('every picker model converts to its documented full-month equivalent', async () => {
+  const full = {
+    'GLM 5.3': 100,
+    'GLM 5.3 Flash': 25,
+    'Kimi K3': 25,
+    'Kimi K3.1 Pro': 25,
+    'DeepSeek V4.1 Flash': 50,
+    'DeepSeek V4.1 Flash 1017': 50,
+    'DeepSeek V4.1 Flash 1214': 50,
+    'Amazon Ergo 1.0': 25,
+  };
+  for (const name of modelOptions) {
+    const texts = collectText(
+      await widget(createCtx({ env: modelEnv(name), response: response(200, passBody()) }))
+    );
+    const remaining = (3.75 / 5) * full[name];
+    const granted = full[name];
+    const spent = (1.25 / 5) * full[name];
+    assertIncludes(
+      texts,
+      [
+        `$${remaining.toFixed(2)} 剩余 / $${granted.toFixed(2)}`,
+        `$${spent.toFixed(2)} 已用`,
+        `按 ${name} 等值折算`,
+      ],
+      `model ${name}`
+    );
+  }
+});
+
+await expect('model IDs, casing and whitespace resolve to the canonical model', async () => {
+  const byId = collectText(
+    await widget(createCtx({ env: modelEnv('deepseek/deepseek-v4.1-flash-1214'), response: response(200, passBody()) }))
+  );
+  assertIncludes(byId, ['$37.50 剩余 / $50.00', '按 DeepSeek V4.1 Flash 1214 等值折算'], 'by id');
+
+  const byShortId = collectText(
+    await widget(createCtx({ env: modelEnv('  deepseek-v4.1-flash  '), response: response(200, passBody()) }))
+  );
+  assertIncludes(byShortId, ['$37.50 剩余 / $50.00', '按 DeepSeek V4.1 Flash 等值折算'], 'by short id');
+
+  const byCase = collectText(
+    await widget(createCtx({ env: modelEnv('  glm 5.3  '), response: response(200, passBody()) }))
+  );
+  assertIncludes(byCase, ['$75.00 剩余 / $100.00', '按 GLM 5.3 等值折算'], 'by case');
+});
+
+await expect('不折算, empty, off and unknown model names keep the original view', async () => {
+  for (const value of [undefined, '', '   ', '不折算', 'off', 'none', 'unknown-model']) {
+    const ctx = createCtx({ response: response(200, passBody()) });
+    if (value !== undefined) ctx.env.TOKEN_PASS_MODEL = value;
+    const texts = collectText(await widget(ctx));
+    assertIncludes(texts, ['$0.25 / $1.00', '$0.75 可用', '$3.75 剩余 / $5.00', '$1.25 已用'], `off ${JSON.stringify(value)}`);
+    assert(!texts.some((t) => t.includes('等值折算')), `off ${JSON.stringify(value)} should not show model note`);
+  }
+});
+
+await expect('legacy amount-only responses convert in home and lock screen widgets', async () => {
+  const medium = collectText(
+    await widget(createCtx({ env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
+  );
+  assertIncludes(medium, ['$61.70 剩余', '$6.25 / $20.00', '$13.75 可用', '按 Kimi K3 等值折算'], 'legacy medium converted');
+
+  const inline = collectText(
+    await widget(createCtx({ family: 'accessoryInline', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
+  );
+  assert(inline[0] === 'Token Pass 31.3% / $61.70', `legacy inline converted wrong: ${inline.join(' | ')}`);
+
+  const circular = collectText(
+    await widget(createCtx({ family: 'accessoryCircular', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
+  );
+  assertIncludes(circular, ['Token Pass', '31%', '5 小时'], 'legacy circular uses peak percent');
+
+  const rect = collectText(
+    await widget(createCtx({ family: 'accessoryRectangular', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
+  );
+  assertIncludes(rect, ['$61.70 剩'], 'legacy rect converted');
+});
+
+await expect('exhausted monthly with a selected model shows converted zero/granted and 已用尽', async () => {
+  const texts = collectText(
+    await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, fixtures.exhausted) }))
+  );
+  assertIncludes(texts, ['100%', '已用尽', '$0.00 剩余 / $100.00', '按 GLM 5.3 等值折算'], 'exhausted converted');
+  assertNoSubstring(texts, '5 小时', 'exhausted converted');
+  assert(!texts.some((t) => t.includes('$0.00 已用')), 'exhausted converted should not show spent');
+});
+
+await expect('no Pass balance is not model-converted', async () => {
+  const medium = collectText(
+    await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, fixtures.noPass) }))
+  );
+  assertIncludes(medium, ['$38.57', '没有生效中的 Token Pass'], 'noPass converted model');
+  assert(!medium.some((t) => t.includes('等值折算')), 'noPass should not show model note');
+
+  const inline = collectText(
+    await widget(createCtx({ family: 'accessoryInline', env: modelEnv('GLM 5.3'), response: response(200, fixtures.noPass) }))
+  );
+  assert(inline[0] === '无 Token Pass · 余额 $38.57', `noPass inline model wrong: ${inline.join(' | ')}`);
+});
+
+await expect('all families render valid DSL with model conversion for every fixture', async () => {
+  for (const [fixtureName, body] of Object.entries(fixtures)) {
+    for (const family of families) {
+      const dsl = await widget(
+        createCtx({ family, env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, body) })
+      );
+      validate(dsl, `root(model/${fixtureName}/${family})`, family);
+    }
+  }
+  for (const family of families) {
+    const dsl = await widget(
+      createCtx({ family, env: modelEnv('Amazon Ergo 1.0'), response: response(200, fixtures.pass) })
+    );
+    validate(dsl, `root(model/pass/${family})`, family);
+  }
 });
 
 /* ------------------------------------------------------------------ */
