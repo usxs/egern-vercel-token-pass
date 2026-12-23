@@ -438,12 +438,12 @@ function renderHomeWidget(family, snapshot, refreshAfter, model) {
   const children = [
     { type: 'spacer', flex: 1 },
     renderHeader(snapshot, small),
-    fixedSpacer(small ? 8 : denseModelRows ? 8 : 11),
+    fixedSpacer(small ? 8 : denseModelRows ? 7 : 11),
     {
       type: 'stack',
       direction: 'column',
       alignItems: 'start',
-      gap: denseModelRows ? 9 : 12,
+      gap: denseModelRows ? 8 : 12,
       children: rows,
     },
   ];
@@ -466,7 +466,9 @@ function renderHomeWidget(family, snapshot, refreshAfter, model) {
   const modelNote = model ? modelFootnote(model, small) : '';
   if (modelNote) {
     const hasOtherNote = !!(usage.warning || isPlus(usage));
-    children.push(fixedSpacer(hasOtherNote ? (small ? 3 : 4) : small ? 6 : 5));
+    // Leave a clear visual break between the amounts above and the model
+    // footnote, while keeping dense medium cards inside their fixed height.
+    children.push(fixedSpacer(hasOtherNote ? (small ? 5 : 6) : small ? 10 : 8));
     children.push(text(modelNote, small ? 8.5 : 9, 'medium', COLOR.muted, 1, undefined, undefined, small ? 0.7 : 0.85));
   }
   children.push({ type: 'spacer', flex: 1 });

@@ -215,6 +215,20 @@ function assertNoTapUrl(node, path = 'root') {
   if (node.children) node.children.forEach((child, i) => assertNoTapUrl(child, `${path}.children[${i}]`));
 }
 
+function footnoteGap(node, footnote, parent = null) {
+  if (node.type === 'text' && node.text === footnote) {
+    const siblings = parent ? parent.children : [];
+    const index = siblings.indexOf(node);
+    const previous = index > 0 ? siblings[index - 1] : null;
+    return previous && previous.type === 'spacer' && previous.length !== undefined ? previous.length : null;
+  }
+  for (const child of node.children || []) {
+    const gap = footnoteGap(child, footnote, node);
+    if (gap !== null) return gap;
+  }
+  return null;
+}
+
 const families = [
   'systemSmall',
   'systemMedium',
@@ -495,6 +509,47 @@ await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 8 models + 不�
   assert(!yamlSource.includes('Vercel 范围'), 'scope env schema should be removed from module YAML');
   assert(!yamlSource.includes('直接打开对应 AI Gateway'), 'tap-to-open copy should be removed from module YAML');
   assert(yamlSource.includes('点按小组件刷新数据'), 'module description should mention tap-to-refresh');
+});
+
+await expect('module YAML declares the hosted Vercel icon for the module list', async () => {
+  assert(
+    yamlSource.includes(
+      'icon: "https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-icon.png"'
+    ),
+    'module icon should point to the hosted Vercel icon'
+  );
+  const icon = await readFile(join(here, '..', 'vercel-icon.png'));
+  assert(icon.length > 500, 'vercel-icon.png is unexpectedly small');
+  assert(icon[0] === 0x89 && icon.slice(1, 4).toString('ascii') === 'PNG', 'vercel-icon.png is not a PNG');
+});
+
+await expect('model footnote leaves a clear gap below the amounts', async () => {
+  const medium = await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
+  assert(
+    footnoteGap(medium, '按 GLM 5.3 等值折算') === 8,
+    `medium model footnote gap should be 8, got ${footnoteGap(medium, '按 GLM 5.3 等值折算')}`
+  );
+  const small = await widget(
+    createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, passBody()) })
+  );
+  assert(
+    footnoteGap(small, '按 GLM 5.3 折算') === 10,
+    `small model footnote gap should be 10, got ${footnoteGap(small, '按 GLM 5.3 折算')}`
+  );
+  const plusMedium = await widget(
+    createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, plusBody()) })
+  );
+  assert(
+    footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash 等值折算') === 6,
+    `Plus medium model footnote gap should be 6, got ${footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash 等值折算')}`
+  );
+  const plusSmall = await widget(
+    createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, plusBody()) })
+  );
+  assert(
+    footnoteGap(plusSmall, '按 GLM 5.3 折算') === 5,
+    `Plus small model footnote gap should be 5, got ${footnoteGap(plusSmall, '按 GLM 5.3 折算')}`
+  );
 });
 
 await expect('Token Pass + GLM 5.3: every home amount converts to equivalent USD', async () => {

@@ -14,6 +14,7 @@
 name: "Vercel Token Pass 用量"
 description: "在小组件中显示 Vercel Token Pass 的 5 小时与每月额度，支持按模型折算等值美元；未订阅时显示 AI Gateway 余额，点按小组件刷新数据。"
 author: "usxs"
+icon: "https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-icon.png"
 
 env_schema:
   VERCEL_AI_GATEWAY_API_KEY:

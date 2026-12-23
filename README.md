@@ -19,6 +19,7 @@
   - `70%–89%` 琥珀色
   - `90%–99%` 红色
   - `≥ 100%` 深红色
+- 模块在 Egern 的模块列表中显示 Vercel 图标（`vercel-icon.png`）
 - 中号显示每档的重置倒计时；小号在金额下方显示紧凑倒计时与紧凑金额（如 `$3.75/$5.00`）
 - **文字自适应布局**：所有文字节点都带 `minScale`，单行文字空间不足时自动缩小而不是被截断；小号使用短模型名与紧凑金额，长模型名（如 DeepSeek 1214）也能完整显示
 - **模型等值折算**（`TOKEN_PASS_MODEL` 下拉框）：可选 8 个 Token Pass 支持的热门模型；选中后卡片上的金额全部替换为该模型的等值美元，百分比、进度条和倒计时保持不变；选「不折算」或不设置时显示原始额度
@@ -77,7 +78,7 @@ Egern 的模块 YAML 可以同时声明 `scriptings` 和 `widgets`。本仓库�
 ### 1. 添加模块
 
 1. Egern → **工具** → **模块** → 右上角 **+**
-2. 填入模块 Raw 地址：
+2. 填入模块 Raw 地址（启用后模块列表会显示 Vercel 图标，图标由模块 YAML 的 `icon` 字段指向本仓库的 `vercel-icon.png`）：
 
    ```text
    https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-token-pass.module.yaml
@@ -330,7 +331,7 @@ node test/preview.mjs
 
 预览页加载后会模拟 Egern / SwiftUI 的 `minScale` 自动缩放，并检查每个文本节点是否超出所在小组件或其父容器；审计结果写入 `document.title`（`高度|问题数`）和 `body[data-layout-issues]`。当前预览的审计结果为 `0` 个溢出。
 
-当前测试覆盖（49 项）：
+当前测试覆盖（51 项）：
 
 - 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`；每个文字节点都必须带合法的 `minScale`
 - 任何状态、任何尺寸下所有 DSL 节点都不能带 `url`，错误 / 无 Pass 文案提示「点按刷新数据」
@@ -338,6 +339,8 @@ node test/preview.mjs
 - 5 小时与每月百分比、金额明细、重置倒计时格式、空闲窗口、超限截断
 - Token Pass / Token Pass Plus 自动识别（包括每月额度被按天折算后低于 `$15` 的 Plus）与 Plus 的额度倍率
 - 模型等值折算：Token Pass、Plus、按天折算、全部 8 个模型、按名称 / ID / 短 ID 匹配、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
+- 模型折算脚注与上方金额之间保留明显间距（中号 8、小号 10；Plus 等带附加说明时中号 6、小号 5）
+- 模块 YAML 的 `icon` 指向仓库托管的 Vercel 图标，且 PNG 文件有效
 - 模块 YAML 的 `env_schema` 下拉选项与脚本模型列表一致，并确认已移除 Vercel 范围配置
 - 额度用尽（`remaining` 为 0 或负数）隐藏 5 小时行
 - 无 Pass 时显示余额（含 `$0.00`、余额缺失、`token_pass` 缺失）
@@ -352,8 +355,9 @@ node test/preview.mjs
 
 ```text
 egern-vercel-token-pass/
-├── vercel-token-pass.module.yaml  # 模块定义：scriptings + widgets + env_schema
+├── vercel-token-pass.module.yaml  # 模块定义：icon + scriptings + widgets + env_schema
 ├── vercel-token-pass-usage.js     # 小组件脚本（由模块引用）
+├── vercel-icon.png                # 模块列表图标（Vercel 图标）
 ├── README.md                      # 本文件
 ├── LICENSE                        # MIT
 ├── preview.jpeg                   # 预览截图
