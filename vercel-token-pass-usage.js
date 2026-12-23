@@ -665,7 +665,9 @@ function renderTierRow(tier, small, usage, model) {
           right,
           9,
           'medium',
-          tier.key === 'monthly' && tier.remaining <= 0 ? resetColor(tone) : COLOR.faint,
+          (tier.key === 'fiveHour' ? tier.limit - tier.used : tier.remaining) <= 0
+            ? resetColor(tone)
+            : COLOR.faint,
           1,
           'Menlo',
           undefined,
@@ -701,29 +703,21 @@ function amountLeft(tier, legacy, usage, model, compact) {
     return compact ? used + '/' + limit : used + ' / ' + limit;
   }
   if (tier.granted !== null && tier.granted !== undefined) {
-    const remaining = formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0));
+    const spent = Math.min(Math.max(tier.granted - tier.remaining, 0), tier.granted);
+    const used = formatMoney(convertAmount(spent, usage, model));
     const granted = formatMoney(convertAmount(tier.granted, usage, model));
-    if (compact) return remaining + '/' + granted;
-    return remaining + ' 剩余 / ' + granted;
+    return compact ? used + '/' + granted : used + ' / ' + granted;
   }
   return formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余';
 }
 
 function amountRight(tier, legacy, usage, model) {
   if (legacy) return '';
-  if (tier.key === 'fiveHour') {
-    return (
-      formatMoney(Math.max(convertAmount(tier.limit - tier.used, usage, model), 0)) + ' 可用'
-    );
-  }
-  if (tier.remaining <= 0) {
+  const remaining = tier.key === 'fiveHour' ? tier.limit - tier.used : tier.remaining;
+  if (remaining <= 0) {
     return '已用尽';
   }
-  if (tier.granted !== null && tier.granted !== undefined) {
-    const spent = Math.min(Math.max(tier.granted - tier.remaining, 0), tier.granted);
-    return formatMoney(convertAmount(spent, usage, model)) + ' 已用';
-  }
-  return '';
+  return formatMoney(Math.max(convertAmount(remaining, usage, model), 0)) + ' 剩余';
 }
 
 function modelFootnote(model, small) {
