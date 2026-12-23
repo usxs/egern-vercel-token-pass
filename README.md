@@ -38,7 +38,7 @@
 
 ## 获取 API Key
 
-1. 打开 `https://vercel.com/用户名/~/ai-gateway`（把「用户名」换成你的 Vercel 用户名或 Team slug）
+1. 打开 <https://vercel.com/>
 2. 进入 **API Keys**，创建一个 AI Gateway API Key 并复制
 
 关于 Key 类型：
