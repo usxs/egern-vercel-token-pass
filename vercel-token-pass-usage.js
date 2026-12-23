@@ -405,43 +405,35 @@ function renderHomeWidget(family, snapshot, refreshAfter) {
     rows.push(renderTierRow(usage.tiers[i], small));
   }
 
-  const children = [renderHeader(snapshot, small)];
+  const children = [
+    { type: 'spacer', flex: 1 },
+    renderHeader(snapshot, small),
+    fixedSpacer(small ? 8 : 11),
+    {
+      type: 'stack',
+      direction: 'column',
+      alignItems: 'start',
+      gap: 12,
+      children: rows,
+    },
+  ];
 
-  if (small) {
-    children.push({ type: 'spacer', flex: 1 });
-    children.push({
-      type: 'stack',
-      direction: 'column',
-      alignItems: 'start',
-      gap: 12,
-      children: rows,
-    });
-    if (usage.warning) {
-      children.push(fixedSpacer(7));
-      children.push(text(warningText(usage.warning, true), 8.5, 'medium', COLOR.warn, 1));
-    } else if (isPlus(usage)) {
-      children.push(fixedSpacer(8));
-      children.push(text('无 5 小时限制', 9, 'regular', COLOR.faint, 1));
-    }
-    children.push({ type: 'spacer', flex: 1 });
-  } else {
-    children.push(fixedSpacer(11));
-    children.push({
-      type: 'stack',
-      direction: 'column',
-      alignItems: 'start',
-      gap: 12,
-      children: rows,
-    });
-    if (usage.warning) {
-      children.push(fixedSpacer(8));
-      children.push(text(warningText(usage.warning, false), 9.5, 'medium', COLOR.warn, 1));
-    } else if (isPlus(usage)) {
-      children.push(fixedSpacer(8));
-      children.push(text('Token Pass Plus 不含 5 小时限制', 9.5, 'regular', COLOR.faint, 1));
-    }
-    children.push({ type: 'spacer', flex: 1 });
+  if (usage.warning) {
+    children.push(fixedSpacer(small ? 7 : 8));
+    children.push(text(warningText(usage.warning, small), small ? 8.5 : 9.5, 'medium', COLOR.warn, 1));
+  } else if (isPlus(usage)) {
+    children.push(fixedSpacer(8));
+    children.push(
+      text(
+        small ? '无 5 小时限制' : 'Token Pass Plus 不含 5 小时限制',
+        small ? 9 : 9.5,
+        'regular',
+        COLOR.faint,
+        1
+      )
+    );
   }
+  children.push({ type: 'spacer', flex: 1 });
 
   return {
     type: 'widget',
@@ -834,10 +826,10 @@ function renderAccessoryCircular(snapshot) {
       hasBalance
         ? [
             text('AI Gateway', 7.5, 'semibold', COLOR.muted, 1),
-            text(formatMoney(balance), 14, 'bold', COLOR.ink, 1, 'Menlo'),
+            text(formatMoney(balance), 13.5, 'bold', COLOR.ink, 1, 'Menlo'),
             text('无 Token Pass', 7.5, 'medium', COLOR.muted, 1),
           ]
-        : [text('Token Pass', 8, 'semibold', COLOR.muted, 1), text('未开通', 11, 'bold', COLOR.ink, 1)]
+        : [text('Token Pass', 7.5, 'semibold', COLOR.muted, 1), text('未开通', 11, 'bold', COLOR.ink, 1)]
     );
   }
 
@@ -845,30 +837,31 @@ function renderAccessoryCircular(snapshot) {
   if (!peak) {
     const legacy = usage.tiers[0];
     return circularStack([
-      text('Token Pass', 8, 'semibold', COLOR.muted, 1),
-      text(formatMoney(Math.max(legacy.remaining, 0)), 13, 'bold', COLOR.ink, 1, 'Menlo'),
-      text(legacy.label, 8, 'medium', COLOR.muted, 1),
+      text('Token Pass', 7.5, 'semibold', COLOR.muted, 1),
+      text(formatMoney(Math.max(legacy.remaining, 0)), 12.5, 'bold', COLOR.ink, 1, 'Menlo'),
+      text(legacy.label, 7.5, 'medium', COLOR.muted, 1),
     ]);
   }
 
   return circularStack([
-    text(isPlus(usage) ? 'Token Pass+' : 'Token Pass', isPlus(usage) ? 7.5 : 8, 'semibold', COLOR.muted, 1),
-    text(Math.round(peak.percent) + '%', 17, 'bold', toneColor(toneOf(peak)), 1, 'Menlo'),
-    text(peak.label, 8, 'medium', COLOR.muted, 1),
+    text(isPlus(usage) ? 'Token Pass+' : 'Token Pass', 7.5, 'semibold', COLOR.muted, 1),
+    text(Math.round(peak.percent) + '%', 16, 'bold', toneColor(toneOf(peak)), 1, 'Menlo'),
+    text(peak.label, 7.5, 'medium', COLOR.muted, 1),
   ]);
 }
 
 function circularStack(children) {
   return {
     type: 'widget',
-    padding: 1,
+    padding: 3,
     children: [
       {
         type: 'stack',
         direction: 'column',
         alignItems: 'center',
         gap: 1,
-        children: children,
+        flex: 1,
+        children: [{ type: 'spacer' }].concat(children, [{ type: 'spacer' }]),
       },
     ],
   };
@@ -882,7 +875,6 @@ function renderAccessoryRectangular(snapshot) {
     const balance = usage.balance;
     const hasBalance = balance !== null && balance !== undefined && isFinite(balance);
     rows.push(text('无生效中的 Token Pass', 10, 'semibold', COLOR.ink, 1));
-    rows.push(fixedSpacer(2));
     rows.push(
       text(
         hasBalance ? 'AI Gateway 余额 ' + formatMoney(balance) : '点按查看 AI Gateway',
@@ -932,7 +924,8 @@ function rectangularStack(rows) {
         direction: 'column',
         alignItems: 'start',
         gap: 2,
-        children: rows,
+        flex: 1,
+        children: [{ type: 'spacer' }].concat(rows, [{ type: 'spacer' }]),
       },
     ],
   };
@@ -956,23 +949,14 @@ function renderFatal(family, error) {
   }
 
   if (family === 'accessoryCircular') {
-    return {
-      type: 'widget',
-      padding: 1,
-      children: [text('ERR', 13, 'bold', '#B91C1C', 1)],
-    };
+    return circularStack([text('ERR', 13, 'bold', '#B91C1C', 1)]);
   }
 
   if (family === 'accessoryRectangular') {
-    return {
-      type: 'widget',
-      padding: 0,
-      children: [
-        text('Token Pass · 脚本错误', 10, 'semibold', '#B91C1C', 1),
-        fixedSpacer(2),
-        text(message, 9, 'regular', '#7F1D1D', 2),
-      ],
-    };
+    return rectangularStack([
+      text('Token Pass · 脚本错误', 10, 'semibold', '#B91C1C', 1),
+      text(message, 9, 'regular', '#7F1D1D', 2),
+    ]);
   }
 
   return {
@@ -1008,7 +992,7 @@ function renderError(family, errorKey, refreshAfter) {
 
   if (family === 'accessoryCircular') {
     return circularStack([
-      text('Token Pass', 8, 'semibold', undefined, 1),
+      text('Token Pass', 7.5, 'semibold', undefined, 1),
       text(meta.title, 11, 'bold', undefined, 1),
     ]);
   }
@@ -1016,7 +1000,6 @@ function renderError(family, errorKey, refreshAfter) {
   if (family === 'accessoryRectangular') {
     return rectangularStack([
       text('Token Pass · ' + meta.title, 10, 'semibold', undefined, 1),
-      fixedSpacer(2),
       text(meta.message, 9, 'regular', undefined, 2),
     ]);
   }
