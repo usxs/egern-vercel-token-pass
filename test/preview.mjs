@@ -124,7 +124,7 @@ const css = `
     display: flex; align-items: center; height: 27px; padding: 0 12px;
     border-radius: 14px; background: rgba(8, 12, 18, .44); white-space: nowrap;
   }
-  .lock-inline .widget-body { height: auto; width: auto; align-items: center; }
+  .lock-inline .widget-body { height: auto !important; width: auto !important; align-items: center; justify-content: center; }
   .lock-inline .text { white-space: nowrap; }
   .lock-circle {
     width: 78px; height: 78px; border-radius: 50%; display: flex;
