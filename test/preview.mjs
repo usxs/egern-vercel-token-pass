@@ -271,21 +271,26 @@ function render(node, dark, parentDir = 'column') {
     }
 
     case 'text': {
+      const baseSize = typeof node.font.size === 'number' ? node.font.size : 17;
+      const minScale = Number.isFinite(node.minScale) ? node.minScale : 0.78;
+      const maxLines = node.maxLines || 1;
       const style = [
-        'font-size:' + node.font.size + 'px',
+        'font-size:' + baseSize + 'px',
         'font-weight:' + weight(node.font.weight),
         'color:' + (resolve(node.textColor, dark) || (dark ? '#F2F7FD' : '#0B1523')),
         'line-height:1.25',
       ];
       if (node.font.family) style.push(`font-family:${node.font.family}, Menlo, monospace`);
-      if (node.maxLines === 1) style.push('white-space:nowrap', 'text-overflow:ellipsis');
-      if (node.maxLines > 1) {
-        style.push('display:-webkit-box', `-webkit-line-clamp:${node.maxLines}`, '-webkit-box-orient:vertical');
+      if (maxLines === 1) style.push('white-space:nowrap', 'text-overflow:ellipsis');
+      if (maxLines > 1) {
+        style.push('display:-webkit-box', `-webkit-line-clamp:${maxLines}`, '-webkit-box-orient:vertical');
       }
       if (node.textAlign) style.push(`text-align:${node.textAlign}`, 'width:100%');
       if (node.flex !== undefined) style.push(`flex:${node.flex} 1 0px`);
       style.push('flex-shrink:0');
-      return `<div class="text" style="${style.join(';')}">${esc(textContent(node))}</div>`;
+      return `<div class="text" data-size="${baseSize}" data-min-scale="${minScale}" data-max-lines="${maxLines}" style="${style.join(';')}">${esc(
+        textContent(node)
+      )}</div>`;
     }
 
     case 'image': {
@@ -311,14 +316,18 @@ function render(node, dark, parentDir = 'column') {
     }
 
     case 'date': {
+      const baseSize = typeof node.font.size === 'number' ? node.font.size : 17;
+      const minScale = Number.isFinite(node.minScale) ? node.minScale : 0.8;
       const style = [
-        'font-size:' + node.font.size + 'px',
+        'font-size:' + baseSize + 'px',
         'font-weight:' + weight(node.font.weight),
         'color:' + (resolve(node.textColor, dark) || (dark ? '#F2F7FD' : '#0B1523')),
         'white-space:nowrap',
         'flex:none',
       ];
-      return `<div style="${style.join(';')}">${esc(relative(node.date))}</div>`;
+      return `<div class="text" data-size="${baseSize}" data-min-scale="${minScale}" data-max-lines="1" style="${style.join(
+        ';'
+      )}">${esc(relative(node.date))}</div>`;
     }
 
     default:
@@ -371,6 +380,18 @@ await addHome('中号 · Plus · DeepSeek 折算 · 深色', 'systemMedium', plu
 await addHome('小号 · Plus · GLM 5.3 折算 · 浅色', 'systemSmall', plusBody, false, {
   env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
 });
+await addHome('中号 · Plus · DeepSeek 1214 折算 · 深色', 'systemMedium', plusBody, true, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214' },
+});
+await addHome('小号 · 已用尽 · GLM 5.3 折算 · 浅色', 'systemSmall', exhaustedBody, false, {
+  env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
+});
+await addHome(
+  '小号 · 没有 Token Pass · 大额余额 · 浅色',
+  'systemSmall',
+  { balance: '12345.67', total_used: '0.00', token_pass: null },
+  false
+);
 
 async function lockItem(caption, className, family, body) {
   const dsl = await renderDsl(family, body);
@@ -398,7 +419,7 @@ const html = `<!doctype html>
 </head>
 <body>
   <h1>Vercel Token Pass · Egern Widget</h1>
-  <div class="sub">本地 DSL 预览 · 中号 364 × 170 / 小号 170 × 170 · 数值为模拟数据 · 支持按模型等值折算</div>
+  <div class="sub">本地 DSL 预览 · 中号 364 × 170 / 小号 170 × 170 · 数值为模拟数据 · 支持按模型等值折算 · 点按刷新数据</div>
   <div class="grid">
     ${cards.join('\n    ')}
   </div>
@@ -407,9 +428,98 @@ const html = `<!doctype html>
     ${lockItems.join('\n    ')}
   </div>
   <script>
-    window.addEventListener('load', () => {
-      document.title = String(document.body.scrollHeight);
-    });
+    // Approximate Egern's SwiftUI minScale behaviour and audit every text node
+    // against its ancestors' content boxes. Any remaining overflow is flagged
+    // with data-overflow="1" and counted in document.title ("height|issues").
+    function contentBox(el) {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const pl = parseFloat(cs.paddingLeft) || 0;
+      const pr = parseFloat(cs.paddingRight) || 0;
+      const pt = parseFloat(cs.paddingTop) || 0;
+      const pb = parseFloat(cs.paddingBottom) || 0;
+      const bl = parseFloat(cs.borderLeftWidth) || 0;
+      const br = parseFloat(cs.borderRightWidth) || 0;
+      const bt = parseFloat(cs.borderTopWidth) || 0;
+      const bb = parseFloat(cs.borderBottomWidth) || 0;
+      return { left: r.left + bl + pl, right: r.right - br - pr, top: r.top + bt + pt, bottom: r.bottom - bb - pb };
+    }
+
+    function allowedBox(el) {
+      const card = el.closest('.widget, .lock-rect, .lock-circle, .lock-inline');
+      if (!card) return null;
+      let box = { left: -1e9, right: 1e9, top: -1e9, bottom: 1e9 };
+      let cur = el.parentElement;
+      while (cur) {
+        if (cur.classList.contains('widget-body') || cur.classList.contains('widget') || cur === card) {
+          const cb = contentBox(cur);
+          box.left = Math.max(box.left, cb.left);
+          box.right = Math.min(box.right, cb.right);
+          box.top = Math.max(box.top, cb.top);
+          box.bottom = Math.min(box.bottom, cb.bottom);
+        } else {
+          const cb = contentBox(cur);
+          box.left = Math.max(box.left, cb.left);
+          box.right = Math.min(box.right, cb.right);
+          box.top = Math.max(box.top, cb.top);
+          box.bottom = Math.min(box.bottom, cb.bottom);
+        }
+        if (cur === card) break;
+        cur = cur.parentElement;
+      }
+      const cardBox = contentBox(card);
+      box.left = Math.max(box.left, cardBox.left);
+      box.right = Math.min(box.right, cardBox.right);
+      box.top = Math.max(box.top, cardBox.top);
+      box.bottom = Math.min(box.bottom, cardBox.bottom);
+      return box;
+    }
+
+    function overflowOf(el) {
+      const box = allowedBox(el);
+      if (!box) return false;
+      const r = el.getBoundingClientRect();
+      const eps = 0.6;
+      return r.left < box.left - eps || r.right > box.right + eps || r.top < box.top - eps || r.bottom > box.bottom + eps;
+    }
+
+    function fitPreview() {
+      const texts = [...document.querySelectorAll('.text[data-min-scale]')];
+      for (let pass = 0; pass < 80; pass++) {
+        let changed = false;
+        for (const el of texts) {
+          if (el.dataset.maxLines !== '1') continue;
+          const card = el.closest('.widget, .lock-rect, .lock-circle, .lock-inline');
+          if (!card || el.closest('.lock-inline')) continue;
+          const r = el.getBoundingClientRect();
+          const box = allowedBox(el);
+          if (!box) continue;
+          const horizontalOverflow = r.left < box.left - 0.6 || r.right > box.right + 0.6;
+          if (!horizontalOverflow) continue;
+          const base = parseFloat(el.dataset.size);
+          const min = parseFloat(el.dataset.minScale || '1');
+          const cur = parseFloat(el.style.fontSize);
+          const next = Math.max(base * min, cur - 0.25);
+          if (next < cur - 0.01) {
+            el.style.fontSize = next + 'px';
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+      const issues = [];
+      for (const el of texts) {
+        if (overflowOf(el)) {
+          el.dataset.overflow = '1';
+          issues.push(el.textContent + ' @' + el.dataset.size + 'px');
+        }
+      }
+      document.body.dataset.layoutIssues = String(issues.length);
+      document.body.dataset.layoutDetails = issues.join(' || ');
+      document.title = String(document.body.scrollHeight) + '|' + issues.length;
+    }
+
+    window.addEventListener('load', fitPreview);
   </script>
 </body>
 </html>`;

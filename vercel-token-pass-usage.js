@@ -15,16 +15,16 @@
  *                               empty or 不折算 shows the raw pass amounts
  *   REFRESH_MINUTES             default 30, clamped to 15...240
  *   VERCEL_CREDITS_URL          override the credits endpoint
- *   VERCEL_SCOPE                Vercel username or team slug for the console
- *                               link; when empty, Vercel resolves the current
- *                               team via the /d?to= deep link
+ *
+ * The widget intentionally sets no navigation URL on its root or children:
+ * tapping it opens Egern (which re-runs the widget script to refresh data)
+ * instead of jumping to a web console.
  */
 
 const DEFAULT_CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
 const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const DEFAULT_CONSOLE_URL = 'https://vercel.com/d?to=' + encodeURIComponent('/[team]/~/ai-gateway');
 const ENV_KEY = 'VERCEL_AI_GATEWAY_API_KEY';
 const ENV_MODEL = 'TOKEN_PASS_MODEL';
 const MODEL_OFF_LABEL = '不折算';
@@ -35,15 +35,17 @@ const MAX_REFRESH_MINUTES = 240;
 // Full-month list-price allowance covered by Token Pass ($5) for each featured
 // model. Token Pass Plus ($20) covers twice as much. Keep this list in sync
 // with the TOKEN_PASS_MODEL picker options in the module YAML.
+// `short` is used in the narrow systemSmall card so the model footnote fits
+// cleanly without ellipsis.
 const MODELS = [
-  { id: 'zai/glm-5.3', name: 'GLM 5.3', equivalent: 100 },
-  { id: 'zai/glm-5.3-flash', name: 'GLM 5.3 Flash', equivalent: 25 },
-  { id: 'moonshotai/kimi-k3', name: 'Kimi K3', equivalent: 25 },
-  { id: 'moonshotai/kimi-k3.1-pro', name: 'Kimi K3.1 Pro', equivalent: 25 },
-  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', equivalent: 50 },
-  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', equivalent: 50 },
-  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', equivalent: 50 },
-  { id: 'amazon/ergo-1.0', name: 'Amazon Ergo 1.0', equivalent: 25 },
+  { id: 'zai/glm-5.3', name: 'GLM 5.3', short: 'GLM 5.3', equivalent: 100 },
+  { id: 'zai/glm-5.3-flash', name: 'GLM 5.3 Flash', short: 'GLM 5.3 Flash', equivalent: 25 },
+  { id: 'moonshotai/kimi-k3', name: 'Kimi K3', short: 'Kimi K3', equivalent: 25 },
+  { id: 'moonshotai/kimi-k3.1-pro', name: 'Kimi K3.1 Pro', short: 'Kimi K3.1 Pro', equivalent: 25 },
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', short: 'DeepSeek V4.1', equivalent: 50 },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', short: 'DeepSeek 1017', equivalent: 50 },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', short: 'DeepSeek 1214', equivalent: 50 },
+  { id: 'amazon/ergo-1.0', name: 'Amazon Ergo 1.0', short: 'Ergo 1.0', equivalent: 25 },
 ];
 
 const COLOR = {
@@ -140,12 +142,11 @@ async function renderWidget(ctx) {
   );
   const now = Date.now();
   const refreshAfter = new Date(now + refreshMinutes * 60000).toISOString();
-  const consoleUrl = buildConsoleUrl(env);
   const model = resolveModel(env[ENV_MODEL]);
   const snapshot = await loadSnapshot(ctx, key, env);
 
   if (!snapshot.usage) {
-    return renderError(family, snapshot.error || 'http', refreshAfter, consoleUrl);
+    return renderError(family, snapshot.error || 'http', refreshAfter);
   }
 
   if (family === 'accessoryInline') {
@@ -158,14 +159,7 @@ async function renderWidget(ctx) {
     return renderAccessoryRectangular(snapshot, model);
   }
 
-  return renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model);
-}
-
-function buildConsoleUrl(env) {
-  const scope = String(env.VERCEL_SCOPE || '')
-    .trim()
-    .replace(/^\/+|\/+$/g, '');
-  return scope ? 'https://vercel.com/' + encodeURIComponent(scope) + '/~/ai-gateway' : DEFAULT_CONSOLE_URL;
+  return renderHomeWidget(family, snapshot, refreshAfter, model);
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,9 +419,9 @@ function writeCache(ctx, snapshot) {
 /* Main widget                                                         */
 /* ------------------------------------------------------------------ */
 
-function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model) {
+function renderHomeWidget(family, snapshot, refreshAfter, model) {
   if (snapshot.usage.noPass) {
-    return renderNoPass(family, snapshot, refreshAfter, consoleUrl);
+    return renderNoPass(family, snapshot, refreshAfter);
   }
 
   const small = family === 'systemSmall';
@@ -469,10 +463,11 @@ function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model) {
       )
     );
   }
-  if (model) {
+  const modelNote = model ? modelFootnote(model, small) : '';
+  if (modelNote) {
     const hasOtherNote = !!(usage.warning || isPlus(usage));
     children.push(fixedSpacer(hasOtherNote ? (small ? 3 : 4) : small ? 6 : 5));
-    children.push(text('按 ' + model.name + ' 等值折算', small ? 8.5 : 9, 'medium', COLOR.muted, 1));
+    children.push(text(modelNote, small ? 8.5 : 9, 'medium', COLOR.muted, 1, undefined, undefined, small ? 0.7 : 0.85));
   }
   children.push({ type: 'spacer', flex: 1 });
 
@@ -480,7 +475,6 @@ function renderHomeWidget(family, snapshot, refreshAfter, consoleUrl, model) {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: consoleUrl,
     children: [
       {
         type: 'stack',
@@ -551,6 +545,7 @@ function renderHeader(snapshot, small) {
       font: { size: 10, weight: 'medium' },
       textColor: stale ? COLOR.warn : COLOR.muted,
       maxLines: 1,
+      minScale: 0.8,
     });
   }
 
@@ -643,20 +638,24 @@ function renderTierRow(tier, small, usage, model) {
   }
 
   if (small) {
+    const reset = resetShortPhrase(tier);
+    const left = amountLeft(tier, legacy, usage, model, true);
     children.push({
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
       gap: 4,
       children: [
-        text(amountLeft(tier, legacy, usage, model), 8, 'medium', COLOR.faint, 1, 'Menlo'),
+        text(left, 8, 'medium', COLOR.faint, 1, legacy ? undefined : 'Menlo', undefined, 0.72),
         { type: 'spacer' },
-        text(resetShortPhrase(tier), 8, 'regular', resetColor(tone), 1),
+        text(reset, 8, 'regular', resetColor(tone), 1, undefined, undefined, 0.8),
       ],
     });
   } else {
     const right = amountRight(tier, legacy, usage, model);
-    const subChildren = [text(amountLeft(tier, legacy, usage, model), 9, 'medium', COLOR.faint, 1, 'Menlo')];
+    const subChildren = [
+      text(amountLeft(tier, legacy, usage, model, false), 9, 'medium', COLOR.faint, 1, legacy ? undefined : 'Menlo', undefined, 0.85),
+    ];
     if (right) {
       subChildren.push({ type: 'spacer' });
       subChildren.push(
@@ -666,7 +665,9 @@ function renderTierRow(tier, small, usage, model) {
           'medium',
           tier.key === 'monthly' && tier.remaining <= 0 ? resetColor(tone) : COLOR.faint,
           1,
-          'Menlo'
+          'Menlo',
+          undefined,
+          0.85
         )
       );
     }
@@ -688,23 +689,20 @@ function renderTierRow(tier, small, usage, model) {
   };
 }
 
-function amountLeft(tier, legacy, usage, model) {
+function amountLeft(tier, legacy, usage, model, compact) {
   if (legacy) {
-    return formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余';
+    return compact ? '未提供总额度' : '接口未返回总额度';
   }
   if (tier.key === 'fiveHour') {
-    return (
-      formatMoney(convertAmount(tier.used, usage, model)) +
-      ' / ' +
-      formatMoney(convertAmount(tier.limit, usage, model))
-    );
+    const used = formatMoney(convertAmount(tier.used, usage, model));
+    const limit = formatMoney(convertAmount(tier.limit, usage, model));
+    return compact ? used + '/' + limit : used + ' / ' + limit;
   }
   if (tier.granted !== null && tier.granted !== undefined) {
-    return (
-      formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) +
-      ' 剩余 / ' +
-      formatMoney(convertAmount(tier.granted, usage, model))
-    );
+    const remaining = formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0));
+    const granted = formatMoney(convertAmount(tier.granted, usage, model));
+    if (compact) return remaining + '/' + granted;
+    return remaining + ' 剩余 / ' + granted;
   }
   return formatMoney(Math.max(convertAmount(tier.remaining, usage, model), 0)) + ' 剩余';
 }
@@ -726,6 +724,13 @@ function amountRight(tier, legacy, usage, model) {
   return '';
 }
 
+function modelFootnote(model, small) {
+  if (small) {
+    return '按 ' + (model.short || model.name) + ' 折算';
+  }
+  return '按 ' + model.name + ' 等值折算';
+}
+
 function warningText(warning, small) {
   if (warning === 'monthly_missing') {
     return small ? '月度余额不可读' : '月度 Token Pass 余额不可读，仅显示 5 小时窗口';
@@ -737,7 +742,7 @@ function warningText(warning, small) {
 /* No active Token Pass                                                */
 /* ------------------------------------------------------------------ */
 
-function renderNoPass(family, snapshot, refreshAfter, consoleUrl) {
+function renderNoPass(family, snapshot, refreshAfter) {
   const small = family === 'systemSmall';
   const balance = snapshot.usage.balance;
   const hasBalance = balance !== null && balance !== undefined && isFinite(balance);
@@ -763,7 +768,7 @@ function renderNoPass(family, snapshot, refreshAfter, consoleUrl) {
       children.push(balancePill(balance, true));
     }
     children.push({ type: 'spacer', flex: 1 });
-    children.push(text('点按打开 AI Gateway', 8, 'regular', COLOR.faint, 1));
+    children.push(text('点按刷新数据', 8, 'regular', COLOR.faint, 1, undefined, undefined, 0.8));
   } else {
     children.push({ type: 'spacer', flex: 1 });
     const info = [
@@ -792,14 +797,13 @@ function renderNoPass(family, snapshot, refreshAfter, consoleUrl) {
       ],
     });
     children.push({ type: 'spacer', flex: 1 });
-    children.push(text('点按打开 AI Gateway 控制台', 8.5, 'regular', COLOR.faint, 1));
+    children.push(text('点按刷新数据', 8.5, 'regular', COLOR.faint, 1, undefined, undefined, 0.8));
   }
 
   return {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: consoleUrl,
     children: [
       {
         type: 'stack',
@@ -831,9 +835,9 @@ function balancePill(balance, compact) {
     backgroundColor: COLOR.track,
     alignItems: 'center',
     children: [
-      text('AI Gateway 余额', compact ? 8.5 : 9.5, 'regular', COLOR.muted, 1),
+      text('AI Gateway 余额', compact ? 8.5 : 9.5, 'regular', COLOR.muted, 1, undefined, undefined, 0.75),
       fixedSpacer(compact ? 4 : 6),
-      text(formatMoney(balance), compact ? 10.5 : 11, 'bold', COLOR.ink, 1, 'Menlo'),
+      text(formatMoney(balance), compact ? 10.5 : 11, 'bold', COLOR.ink, 1, 'Menlo', undefined, 0.72),
     ],
   };
 }
@@ -874,7 +878,7 @@ function renderAccessoryInline(snapshot, model) {
         text: label,
         font: { size: 12, weight: 'semibold' },
         maxLines: 1,
-        minScale: 0.7,
+        minScale: 0.6,
       },
     ],
   };
@@ -948,11 +952,14 @@ function renderAccessoryRectangular(snapshot, model) {
     rows.push(text('无生效中的 Token Pass', 10, 'semibold', COLOR.ink, 1));
     rows.push(
       text(
-        hasBalance ? 'AI Gateway 余额 ' + formatMoney(balance) : '点按查看 AI Gateway',
+        hasBalance ? 'AI Gateway 余额 ' + formatMoney(balance) : '点按刷新数据',
         9,
         'regular',
         COLOR.muted,
-        1
+        1,
+        undefined,
+        undefined,
+        0.75
       )
     );
     return rectangularStack(rows);
@@ -1022,7 +1029,7 @@ function renderFatal(family, error) {
   if (family === 'accessoryInline') {
     return {
       type: 'widget',
-      children: [text('Token Pass · 脚本错误', 12, 'semibold', '#B91C1C', 1)],
+      children: [text('Token Pass · 脚本错误', 12, 'semibold', '#B91C1C', 1, undefined, undefined, 0.65)],
     };
   }
 
@@ -1033,10 +1040,11 @@ function renderFatal(family, error) {
   if (family === 'accessoryRectangular') {
     return rectangularStack([
       text('Token Pass · 脚本错误', 10, 'semibold', '#B91C1C', 1),
-      text(message, 9, 'regular', '#7F1D1D', 2),
+      text(message, 9, 'regular', '#7F1D1D', 2, undefined, undefined, 0.8),
     ]);
   }
 
+  const small = family === 'systemSmall';
   return {
     type: 'widget',
     padding: [12, 12],
@@ -1044,41 +1052,34 @@ function renderFatal(family, error) {
     children: [
       text('Vercel Token Pass', 11, 'bold', '#9F1239', 1),
       fixedSpacer(4),
-      text('脚本运行出错', 13, 'semibold', '#B91C1C', 1),
+      text('脚本运行出错', 13, 'semibold', '#B91C1C', 1, undefined, undefined, 0.85),
       fixedSpacer(3),
-      text(message, 9, 'regular', '#7F1D1D', 4, 'Menlo'),
+      text(message, small ? 8.5 : 9, 'regular', '#7F1D1D', small ? 3 : 4, 'Menlo', undefined, 0.75),
     ],
   };
 }
 
-function renderError(family, errorKey, refreshAfter, consoleUrl) {
+function renderError(family, errorKey, refreshAfter) {
   const meta = ERROR_META[errorKey] || ERROR_META.http;
 
   if (family === 'accessoryInline') {
     return {
       type: 'widget',
-      children: [
-        {
-          type: 'text',
-          text: 'Token Pass · ' + meta.title,
-          font: { size: 12, weight: 'semibold' },
-          maxLines: 1,
-        },
-      ],
+      children: [text('Token Pass · ' + meta.title, 12, 'semibold', undefined, 1, undefined, undefined, 0.65)],
     };
   }
 
   if (family === 'accessoryCircular') {
     return circularStack([
       text('Token Pass', 7.5, 'semibold', undefined, 1),
-      text(meta.title, 11, 'bold', undefined, 1),
+      text(meta.title, 11, 'bold', undefined, 1, undefined, undefined, 0.75),
     ]);
   }
 
   if (family === 'accessoryRectangular') {
     return rectangularStack([
-      text('Token Pass · ' + meta.title, 10, 'semibold', undefined, 1),
-      text(meta.message, 9, 'regular', undefined, 2),
+      text('Token Pass · ' + meta.title, 10, 'semibold', undefined, 1, undefined, undefined, 0.8),
+      text(meta.message, 9, 'regular', undefined, 2, undefined, undefined, 0.8),
     ]);
   }
 
@@ -1089,9 +1090,9 @@ function renderError(family, errorKey, refreshAfter, consoleUrl) {
     { type: 'spacer', flex: 1 },
     iconTile(meta.icon, COLOR.accent, small ? 30 : 36, small ? 9 : 10, small ? 14 : 18),
     fixedSpacer(small ? 6 : 10),
-    text(meta.title, small ? 12 : 14, 'bold', COLOR.ink, 1),
+    text(meta.title, small ? 12 : 14, 'bold', COLOR.ink, 1, undefined, undefined, 0.85),
     fixedSpacer(3),
-    text(message, small ? 9 : 10.5, 'regular', COLOR.muted, small ? 2 : 4, undefined, 'center'),
+    text(message, small ? 9 : 10.5, 'regular', COLOR.muted, small ? 2 : 4, undefined, 'center', 0.85),
   ];
 
   if (meta.hint) {
@@ -1102,18 +1103,17 @@ function renderError(family, errorKey, refreshAfter, consoleUrl) {
       padding: [3, 6, 3, 6],
       borderRadius: 5,
       backgroundColor: COLOR.track,
-      children: [text(meta.hint, small ? 7.5 : 8.5, 'semibold', COLOR.muted, 1, 'Menlo')],
+      children: [text(meta.hint, small ? 7.5 : 8.5, 'semibold', COLOR.muted, 1, 'Menlo', undefined, 0.65)],
     });
   }
 
   body.push({ type: 'spacer', flex: 1 });
-  body.push(text('点按打开 AI Gateway 控制台', small ? 8 : 8.5, 'regular', COLOR.faint, 1));
+  body.push(text('点按刷新数据', small ? 8 : 8.5, 'regular', COLOR.faint, 1, undefined, undefined, 0.8));
 
   return {
     type: 'widget',
     padding: 0,
     refreshAfter: refreshAfter,
-    url: consoleUrl,
     children: [
       {
         type: 'stack',
@@ -1158,12 +1158,16 @@ function renderError(family, errorKey, refreshAfter, consoleUrl) {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function text(value, size, weight, color, maxLines, family, align) {
+function text(value, size, weight, color, maxLines, family, align, minScale) {
+  const lines = maxLines || 1;
   const element = {
     type: 'text',
     text: String(value),
     font: { size: size, weight: weight },
-    maxLines: maxLines || 1,
+    maxLines: lines,
+    // Egern maps minScale onto SwiftUI's minimumScaleFactor, so single-line
+    // copy shrinks inside the widget instead of being clipped on narrow cards.
+    minScale: minScale !== undefined ? minScale : lines > 1 ? 0.9 : 0.78,
   };
   if (color) element.textColor = color;
   if (family) element.font.family = family;

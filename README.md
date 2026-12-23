@@ -1,6 +1,6 @@
 # Vercel Token Pass 用量 · Egern 小组件
 
-在 iPhone / iPad 主屏幕或锁定屏幕查看 Vercel **Token Pass** 的 **5 小时窗口**和**每月额度**；还可以选择常用模型，把额度直接换算成该模型的等值美元。
+在 iPhone / iPad 主屏幕或锁定屏幕查看 Vercel **Token Pass** 的 **5 小时窗口**和**每月额度**；还可以选择常用模型，把额度直接换算成该模型的等值美元。点按小组件会打开 Egern 并刷新数据，不再跳转 Vercel 控制台。
 
 数据来自 Vercel AI Gateway 的额度接口，只读，不会修改任何内容。
 
@@ -19,7 +19,8 @@
   - `70%–89%` 琥珀色
   - `90%–99%` 红色
   - `≥ 100%` 深红色
-- 中号显示每档的重置倒计时；小号在金额下方显示紧凑倒计时
+- 中号显示每档的重置倒计时；小号在金额下方显示紧凑倒计时与紧凑金额（如 `$3.75/$5.00`）
+- **文字自适应布局**：所有文字节点都带 `minScale`，单行文字空间不足时自动缩小而不是被截断；小号使用短模型名与紧凑金额，长模型名（如 DeepSeek 1214）也能完整显示
 - **模型等值折算**（`TOKEN_PASS_MODEL` 下拉框）：可选 8 个 Token Pass 支持的热门模型；选中后卡片上的金额全部替换为该模型的等值美元，百分比、进度条和倒计时保持不变；选「不折算」或不设置时显示原始额度
 - **Token Pass / Token Pass Plus** 自动识别：只有每月额度、没有 5 小时窗口的版本显示为 Plus，并按 Plus 的额度自动折算，包括首月按天折算后低于 `$15` 的情况；Plus 不显示 5 小时行
 - **没有生效中的 Token Pass** 时，卡片改为显示 **AI Gateway 余额**（余额为 `$0.00` 也照常显示）；有 Pass 时不显示余额
@@ -28,7 +29,7 @@
 - 请求失败时回退到最近一次成功数据，并标注「缓存」（最多 7 天）
 - 缺 Key、Key 无效、Key 类型不对、接口变化、限流、网络失败都有对应提示
 - 附赠锁屏尺寸：`inline` / `circular` / `rectangular`
-- 点按小组件打开 Vercel AI Gateway 控制台
+- 点按小组件不会打开网页，而是打开 Egern 并重新读取最新额度（卡片底部提示「点按刷新数据」）
 - 每 30 分钟请求一次（可配置；iOS 可能进一步推迟）
 
 ## 环境要求
@@ -118,7 +119,8 @@ modules:
 | `TOKEN_PASS_MODEL` | 否 | `不折算` | 等值折算模型；模块会渲染成下拉选择框，可选「不折算」或 8 个支持的热门模型 |
 | `REFRESH_MINUTES` | 否 | `30` | 刷新间隔，范围 15–240 分钟 |
 | `VERCEL_CREDITS_URL` | 否 | 自动 | 额度接口地址，仅在接口变化时覆盖 |
-| `VERCEL_SCOPE` | 否 | 自动 | Vercel 用户名或 Team slug；填写后点按小组件会打开 `https://vercel.com/<scope>/~/ai-gateway`，不填则使用自动定位当前团队的深链 |
+
+> 不再提供 Vercel 范围配置，小组件也不会绑定任何跳转 URL。点按小组件会打开 Egern 并触发重新读取额度；无论是否设置模型折算，页面都不会跳到 Vercel 控制台。
 
 至少添加：
 
@@ -191,6 +193,7 @@ env:
 - Token Pass Plus：满月价格 `$20`，满月等值额度是 Token Pass 的两倍（GLM 5.3 为 `$200`），换算倍率是 10 倍
 - 5 小时窗口金额、每月已用 / 剩余 / 授予金额、旧格式的剩余金额都会一起折算
 - 没有生效中的 Token Pass 时显示的 AI Gateway 余额不会折算
+- 中号底部显示完整模型名（`按 DeepSeek V4.1 Flash 1214 等值折算`）；小号底部使用短模型名（`按 DeepSeek 1214 折算`），并配合 `minScale` 保证单行完整显示
 
 下拉选项（共 8 个模型，另加默认的「不折算」）：
 
@@ -210,6 +213,8 @@ env:
 默认 `30`，最小 `15`，最大 `240`，非法值回退到 `30`。
 
 脚本通过 DSL 的 `refreshAfter` 向 iOS 建议下次刷新时间；iOS 会根据电量、使用习惯和刷新预算决定实际时间，可能晚于这个值。
+
+点按小组件不会打开外部页面：根节点和所有子节点都没有 `url` 字段，点按后会打开 Egern，由 Egern 重新执行小组件脚本读取最新数据。受 iOS 小组件机制限制，Egern DSL 没有单独的“原地刷新”回调，实际刷新时机仍由 Egern 和系统决定；卡片上的错误 / 无 Pass 提示文字会显示「点按刷新数据」。
 
 ### `VERCEL_CREDITS_URL`
 
@@ -279,7 +284,7 @@ Accept: application/json
 | 查询太频繁 | `429` | 等待下一次刷新；把 `REFRESH_MINUTES` 调大一些 |
 | 服务不可用 | `5xx` | Vercel 服务异常；有缓存时显示「缓存」，稍后自动重试 |
 | 连接失败 / 显示缓存 | 网络错误、超时、`5xx` | 检查网络或代理；有缓存时会显示最近一次成功数据并标注「缓存」 |
-| 一直不刷新 | iOS 小组件刷新预算 | 打开 Egern 或控制台触发一次；删除后重新添加小组件；确认 `REFRESH_MINUTES` |
+| 一直不刷新 | iOS 小组件刷新预算 | 点按小组件打开 Egern 触发一次；删除后重新添加小组件；确认 `REFRESH_MINUTES` |
 | 卡片空白 | 多见于改了脚本地址或模块缓存了旧脚本 | 浏览器打开 `script_url`，确认首行是 `export default async function` 而不是 `<!DOCTYPE html>`；删除模块重新添加 |
 | 模块小组件不显示 | 模块未启用、YAML 不完整或 `script_url` 404 | 浏览器打开模块 YAML 和 JS 的 Raw 地址；确认 `widgets` 里的 `script_name` 与 `generic.name` 一致；重新启用模块 |
 
@@ -300,10 +305,12 @@ Accept: application/json
 - 脚本顶部的 `COLOR` 是浅色 / 深色配色
 - `toneOf()` 是颜色阈值（`70` / `90` / `100`）
 - 档位名称在 `parseCredits()` 里（`5 小时` / `每月`）
-- 模型列表和满月等值额度在脚本顶部的 `MODELS` 里；修改或增删模型时，同步更新模块 YAML 的 `TOKEN_PASS_MODEL.options`
+- 模型列表、短名称和满月等值额度在脚本顶部的 `MODELS` 里；修改或增删模型时，同步更新模块 YAML 的 `TOKEN_PASS_MODEL.options`
 - 版本识别也在 `parseCredits()` 里：有 5 小时窗口是 Token Pass，无窗口且有正数 `granted` 是 Token Pass Plus
+- 文案自适应：`text()` 默认写入 `minScale`（单行 `0.78`，多行 `0.9`），个别紧凑位置显式指定更小值；小号金额由 `amountLeft(..., true)` 走紧凑格式
 - 错误文案在 `ERROR_META`
 - 改刷新：优先用 `REFRESH_MINUTES`，不要直接改脚本里的默认值
+- 不要在任何 DSL 节点上加 `url` 字段，否则点按小组件会重新变成跳转网页
 - 不要改字段名（`token_pass` / `granted` / `remaining` / `window` / `limit` / `used`），它们对应接口结构
 
 脚本对 `systemLarge` 等其他主屏幕尺寸会沿用中号布局，不推荐使用；主屏幕建议选 **中号** 或 **小号**。
@@ -316,18 +323,22 @@ Accept: application/json
 # DSL 逻辑测试（mock ctx，不联网）
 node test/run.mjs
 
-# 生成 HTML 预览
+# 生成 HTML 预览（内置 minScale 模拟与溢出审计）
 node test/preview.mjs
 # 打开 test/preview.html
 ```
 
-当前测试覆盖（47 项）：
+预览页加载后会模拟 Egern / SwiftUI 的 `minScale` 自动缩放，并检查每个文本节点是否超出所在小组件或其父容器；审计结果写入 `document.title`（`高度|问题数`）和 `body[data-layout-issues]`。当前预览的审计结果为 `0` 个溢出。
 
-- 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`
+当前测试覆盖（49 项）：
+
+- 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`；每个文字节点都必须带合法的 `minScale`
+- 任何状态、任何尺寸下所有 DSL 节点都不能带 `url`，错误 / 无 Pass 文案提示「点按刷新数据」
+- 小号紧凑金额（`$3.75/$5.00`、`$75.00/$100.00`）与短模型名（`按 DeepSeek 1214 折算`）不会重复金额或截断
 - 5 小时与每月百分比、金额明细、重置倒计时格式、空闲窗口、超限截断
 - Token Pass / Token Pass Plus 自动识别（包括每月额度被按天折算后低于 `$15` 的 Plus）与 Plus 的额度倍率
 - 模型等值折算：Token Pass、Plus、按天折算、全部 8 个模型、按名称 / ID / 短 ID 匹配、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
-- 模块 YAML 的 `env_schema` 下拉选项与脚本模型列表一致
+- 模块 YAML 的 `env_schema` 下拉选项与脚本模型列表一致，并确认已移除 Vercel 范围配置
 - 额度用尽（`remaining` 为 0 或负数）隐藏 5 小时行
 - 无 Pass 时显示余额（含 `$0.00`、余额缺失、`token_pass` 缺失）
 - 旧格式（无 `granted`）、月度缺失警告、非法字段不产生 `NaN`

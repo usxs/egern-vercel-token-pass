@@ -14,7 +14,6 @@ const now = Date.now();
 const iso = (ms) => new Date(now + ms).toISOString();
 
 const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
-const CONSOLE_URL = 'https://vercel.com/d?to=%2F%5Bteam%5D%2F~%2Fai-gateway';
 const CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
 function windowFixture(overrides = {}) {
@@ -133,7 +132,13 @@ function validate(node, path = 'root', family = '') {
     if (!node.font || typeof node.font.size === 'undefined') {
       throw new Error(`${path}: text missing font.size`);
     }
+    if (!(Number.isFinite(node.minScale) && node.minScale > 0 && node.minScale <= 1)) {
+      throw new Error(`${path}: text missing valid minScale`);
+    }
     validateColor(node.textColor, `${path}.textColor`);
+  }
+  if (node.url !== undefined) {
+    throw new Error(`${path}: widget must not carry a tap url (${node.url})`);
   }
   if (node.type === 'image' && (typeof node.src !== 'string' || !node.src)) {
     throw new Error(`${path}: image missing src`);
@@ -197,6 +202,17 @@ function findWidgets(node, out = []) {
   if (node.type === 'widget') out.push(node);
   if (node.children) node.children.forEach((child) => findWidgets(child, out));
   return out;
+}
+
+function collectTextNodes(node, out = []) {
+  if (node.type === 'text') out.push(node);
+  if (node.children) node.children.forEach((child) => collectTextNodes(child, out));
+  return out;
+}
+
+function assertNoTapUrl(node, path = 'root') {
+  assert(node.url === undefined, `${path}: unexpected tap url ${node.url}`);
+  if (node.children) node.children.forEach((child, i) => assertNoTapUrl(child, `${path}.children[${i}]`));
 }
 
 const families = [
@@ -275,6 +291,10 @@ await expect('all families render valid DSL for every fixture', async () => {
       const dsl = await widget(ctx);
       validate(dsl, `root(${fixtureName}/${family})`, family);
       assert(dsl.type === 'widget', `${fixtureName}/${family}: root is not widget`);
+      for (const node of collectTextNodes(dsl)) {
+        assert(node.maxLines >= 1, `${fixtureName}/${family}: text missing maxLines`);
+        assert(node.minScale > 0 && node.minScale <= 1, `${fixtureName}/${family}: text bad minScale`);
+      }
     }
   }
 });
@@ -291,15 +311,17 @@ await expect('medium: shows 5h + monthly usage, amounts, resets, no extra balanc
   assertNoSubstring(texts, '38.57', 'medium');
   assertNoSubstring(texts, 'AI Gateway 余额', 'medium');
   assert(dsl.refreshAfter, 'missing refreshAfter');
-  assert(dsl.url === CONSOLE_URL, `unexpected url ${dsl.url}`);
+  assertNoTapUrl(dsl);
   assert(dsl.children[0].backgroundGradient, 'missing card background');
   assert(collectImages(dsl).includes('sf-symbol:triangle.fill'), 'missing brand icon');
   assert(!texts.includes('缓存'), 'fresh response must not be stale');
 
-  const scoped = await widget(
+  const withScope = await widget(
     createCtx({ env: { VERCEL_SCOPE: 'acme-team' }, response: response(200, passBody()) })
   );
-  assert(scoped.url === 'https://vercel.com/acme-team/~/ai-gateway', `unexpected scoped url ${scoped.url}`);
+  validate(withScope, 'root(scoped-env)', 'systemMedium');
+  assertNoTapUrl(withScope);
+  assertExcludes(collectText(withScope), ['AI Gateway 控制台', 'vercel.com'], 'scope env should be ignored');
 });
 
 await expect('small: compact rows, no relative date, no per-row reset in top line', async () => {
@@ -307,10 +329,15 @@ await expect('small: compact rows, no relative date, no per-row reset in top lin
   const dsl = await widget(ctx);
   validate(dsl, 'root', 'systemSmall');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25 / $1.00', '$3.75 剩余 / $5.00'], 'small');
+  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25/$1.00', '$3.75/$5.00'], 'small');
   assert(texts.some((t) => /后重置$/.test(t)), 'small should show compact reset countdown');
   assert(!texts.includes('[date]'), 'small should not include the relative date');
   assertNoSubstring(texts, '38.57', 'small');
+  assertNoSubstring(texts, ' 剩余 / ', 'small');
+  for (const node of collectTextNodes(dsl)) {
+    assert(node.maxLines >= 1, 'small text missing maxLines');
+    assert(node.minScale > 0 && node.minScale <= 1, `small text bad minScale ${node.minScale}`);
+  }
 });
 
 await expect('medium/small: reset countdown format is human readable', async () => {
@@ -343,8 +370,10 @@ await expect('idle window: 0%, 空闲, no window countdown', async () => {
   assertIncludes(texts, ['5 小时', '空闲', '0%', '$0.00 / $1.00', '$1.00 可用', '$5.00 剩余 / $5.00'], 'idle');
   assert(texts.filter((t) => t.includes('后重置')).length === 1, 'only monthly should have countdown while idle');
 
-  const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.idle) })));
-  assertIncludes(small, ['空闲', '0%'], 'idle small');
+  const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.idle) }));
+  validate(smallDsl, 'root(idle/small)', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['空闲', '0%', '$0.00/$1.00', '$5.00/$5.00'], 'idle small');
 });
 
 await expect('Token Pass Plus: monthly only, PLUS pill and note', async () => {
@@ -403,8 +432,15 @@ await expect('legacy response without granted: amount-only monthly row', async (
   const dsl = await widget(createCtx({ response: response(200, fixtures.legacy) }));
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '31.3%', '$12.34 剩余', '$1.25 / $4.00'], 'legacy medium');
+  assertIncludes(texts, ['5 小时', '每月', '31.3%', '$12.34 剩余', '$1.25 / $4.00', '接口未返回总额度'], 'legacy medium');
+  assert(texts.filter((t) => t === '$12.34 剩余').length === 1, 'legacy remaining should not be duplicated');
   assert(!texts.some((t) => t.includes('NaN')), 'legacy should not produce NaN');
+
+  const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.legacy) }));
+  validate(smallDsl, 'root(legacy/small)', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['$1.25/$4.00', '$12.34 剩余', '未提供总额度'], 'legacy small');
+  assert(small.filter((t) => t === '$12.34 剩余').length === 1, 'legacy small remaining should not be duplicated');
 
   const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.legacy) })));
   assert(inline[0] === 'Token Pass 31.3% / $12.34', `legacy inline wrong: ${inline.join(' | ')}`);
@@ -452,9 +488,13 @@ await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 8 models + 不�
     JSON.stringify(options) === JSON.stringify(['不折算', ...modelOptions]),
     `picker options mismatch: ${JSON.stringify(options)}`
   );
-  for (const key of ['VERCEL_AI_GATEWAY_API_KEY', 'VERCEL_SCOPE', 'REFRESH_MINUTES', 'VERCEL_CREDITS_URL']) {
+  for (const key of ['VERCEL_AI_GATEWAY_API_KEY', 'REFRESH_MINUTES', 'VERCEL_CREDITS_URL']) {
     assert(yamlSource.includes(`  ${key}:\n`), `env_schema missing ${key}`);
   }
+  assert(!yamlSource.includes('VERCEL_SCOPE'), 'VERCEL_SCOPE should be removed from module YAML');
+  assert(!yamlSource.includes('Vercel 范围'), 'scope env schema should be removed from module YAML');
+  assert(!yamlSource.includes('直接打开对应 AI Gateway'), 'tap-to-open copy should be removed from module YAML');
+  assert(yamlSource.includes('点按小组件刷新数据'), 'module description should mention tap-to-refresh');
 });
 
 await expect('Token Pass + GLM 5.3: every home amount converts to equivalent USD', async () => {
@@ -468,8 +508,31 @@ await expect('Token Pass + GLM 5.3: every home amount converts to equivalent USD
   const smallDsl = await widget(createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
   validate(smallDsl, 'root', 'systemSmall');
   const small = collectText(smallDsl);
-  assertIncludes(small, ['25%', '$5.00 / $20.00', '$75.00 剩余 / $100.00', '按 GLM 5.3 等值折算'], 'GLM small');
+  assertIncludes(small, ['25%', '$5.00/$20.00', '$75.00/$100.00', '按 GLM 5.3 折算'], 'GLM small');
   assert(!small.includes('$15.00 可用'), 'small should not include right-side amounts');
+  assertNoSubstring(small, ' 剩余 / ', 'GLM small');
+});
+
+await expect('small card uses short model names and tight-scale hints so long text fits', async () => {
+  const cases = [
+    ['DeepSeek V4.1 Flash 1214', 'DeepSeek 1214', '$37.50/$50.00'],
+    ['DeepSeek V4.1 Flash 1017', 'DeepSeek 1017', '$37.50/$50.00'],
+    ['Amazon Ergo 1.0', 'Ergo 1.0', '$18.75/$25.00'],
+  ];
+  for (const [modelName, shortName, amount] of cases) {
+    const dsl = await widget(
+      createCtx({ family: 'systemSmall', env: modelEnv(modelName), response: response(200, passBody()) })
+    );
+    validate(dsl, `root(small-model/${modelName})`, 'systemSmall');
+    const texts = collectText(dsl);
+    assertIncludes(texts, [amount, '按 ' + shortName + ' 折算'], `small ${modelName}`);
+    assertNoSubstring(texts, '等值折算', `small ${modelName}`);
+  }
+  const footnote = collectTextNodes(
+    await widget(createCtx({ family: 'systemSmall', env: modelEnv('DeepSeek V4.1 Flash 1214'), response: response(200, passBody()) }))
+  ).find((node) => node.text.includes('折算'));
+  assert(footnote && footnote.maxLines === 1, 'small model footnote should be single-line');
+  assert(footnote.minScale <= 0.7, `small model footnote minScale was ${footnote.minScale}`);
 });
 
 await expect('Token Pass Plus: auto-detected with or without window and uses the Plus allowance', async () => {
@@ -574,7 +637,7 @@ await expect('legacy amount-only responses convert in home and lock screen widge
   const medium = collectText(
     await widget(createCtx({ env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
   );
-  assertIncludes(medium, ['$61.70 剩余', '$6.25 / $20.00', '$13.75 可用', '按 Kimi K3 等值折算'], 'legacy medium converted');
+  assertIncludes(medium, ['$61.70 剩余', '$6.25 / $20.00', '$13.75 可用', '接口未返回总额度', '按 Kimi K3 等值折算'], 'legacy medium converted');
 
   const inline = collectText(
     await widget(createCtx({ family: 'accessoryInline', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
@@ -639,14 +702,16 @@ await expect('no Pass (balance 38.57): shows AI Gateway balance instead of tiers
   const dsl = await widget(createCtx({ response: response(200, fixtures.noPass) }));
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['没有生效中的 Token Pass', 'AI Gateway 余额', '$38.57'], 'noPass medium');
+  assertIncludes(texts, ['没有生效中的 Token Pass', 'AI Gateway 余额', '$38.57', '点按刷新数据'], 'noPass medium');
   assert(!texts.includes('5 小时') && !texts.includes('每月'), 'noPass medium should not show tier labels');
-  assert(dsl.url === CONSOLE_URL, 'noPass should link to console');
+  assertNoTapUrl(dsl);
+  assert(dsl.refreshAfter, 'noPass card should carry refreshAfter');
 
   const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.noPass) }));
   validate(smallDsl, 'root', 'systemSmall');
   const small = collectText(smallDsl);
-  assertIncludes(small, ['未开通 Token Pass', '当前没有生效中的订阅', 'AI Gateway 余额', '$38.57'], 'noPass small');
+  assertIncludes(small, ['未开通 Token Pass', '当前没有生效中的订阅', 'AI Gateway 余额', '$38.57', '点按刷新数据'], 'noPass small');
+  assertNoTapUrl(smallDsl);
 
   const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.noPass) })));
   assert(inline[0] === '无 Token Pass · 余额 $38.57', `noPass inline wrong: ${inline.join(' | ')}`);
@@ -729,8 +794,10 @@ await expect('missing key: setup card with env hint (all families)', async () =>
     const dsl = await widget(createCtx({ family, env: { VERCEL_AI_GATEWAY_API_KEY: '   ' } }));
     validate(dsl, `root(missing/${family})`, family);
   }
-  const texts = collectText(await widget(createCtx({ env: { VERCEL_AI_GATEWAY_API_KEY: '' } })));
-  assertIncludes(texts, ['需要 API Key', 'VERCEL_AI_GATEWAY_API_KEY', '点按打开 AI Gateway 控制台'], 'missing key');
+  const missingDsl = await widget(createCtx({ env: { VERCEL_AI_GATEWAY_API_KEY: '' } }));
+  const texts = collectText(missingDsl);
+  assertIncludes(texts, ['需要 API Key', 'VERCEL_AI_GATEWAY_API_KEY', '点按刷新数据'], 'missing key');
+  assertNoTapUrl(missingDsl);
 });
 
 await expect('HTTP error mappings', async () => {
@@ -774,9 +841,44 @@ await expect('network failure without cache: 连接失败 + retry refreshAfter',
   );
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['连接失败', '检查网络或代理后，等待下一次自动刷新。'], 'network');
+  assertIncludes(texts, ['连接失败', '检查网络或代理后，等待下一次自动刷新。', '点按刷新数据'], 'network');
   assert(!Number.isNaN(Date.parse(dsl.refreshAfter)), 'error card should carry refreshAfter');
-  assert(dsl.url === CONSOLE_URL, 'error card should link to console');
+  assertNoTapUrl(dsl);
+});
+
+await expect('no widget in any state carries a tap url; hints say 点按刷新数据', async () => {
+  const states = [
+    ['pass', passBody()],
+    ['plus', plusBody()],
+    ['noPass', fixtures.noPass],
+    ['missingKey', null],
+    ['offline', 'offline'],
+  ];
+  for (const [name, body] of states) {
+    for (const family of ['systemSmall', 'systemMedium']) {
+      let ctx;
+      if (name === 'missingKey') {
+        ctx = createCtx({ family, env: { VERCEL_AI_GATEWAY_API_KEY: '' }, response: response(200, passBody()) });
+      } else if (name === 'offline') {
+        ctx = createCtx({
+          family,
+          response: () => {
+            throw new Error('offline');
+          },
+        });
+      } else {
+        ctx = createCtx({ family, response: response(200, body) });
+      }
+      const dsl = await widget(ctx);
+      validate(dsl, `root(tap/${name}/${family})`, family);
+      assertNoTapUrl(dsl, `tap/${name}/${family}`);
+      const texts = collectText(dsl);
+      assertNoSubstring(texts, '点按打开', `tap/${name}/${family}`);
+      if (name === 'noPass' || name === 'missingKey' || name === 'offline') {
+        assert(texts.includes('点按刷新数据'), `tap/${name}/${family}: missing refresh hint`);
+      }
+    }
+  }
 });
 
 /* ------------------------------------------------------------------ */

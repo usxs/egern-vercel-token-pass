@@ -5,15 +5,14 @@
 #    https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-token-pass.module.yaml
 # 2. 在模块的 Env 中填 VERCEL_AI_GATEWAY_API_KEY（标准 AI Gateway API
 #    Key；Token Pass 专属 Key 无法读取 /v1/credits）。
-#    可选选择 TOKEN_PASS_MODEL（折算模型），把额度换算成对应模型的等值美元；
-#    可选填 VERCEL_SCOPE（Vercel 用户名或 Team slug），点按小组件时直接打开
-#    https://vercel.com/<scope>/~/ai-gateway；不填则自动定位当前团队。
-# 3. 到小组件页面添加「Vercel Token Pass」。
+#    可选选择 TOKEN_PASS_MODEL（折算模型），把额度换算成对应模型的等值美元。
+# 3. 到小组件页面添加「Vercel Token Pass」。小组件不绑定跳转链接，点按后会
+#    打开 Egern 并重新读取最新额度。
 #
 # 不要把 API Key 写进本文件。
 
 name: "Vercel Token Pass 用量"
-description: "在小组件中显示 Vercel Token Pass 的 5 小时与每月额度，支持按模型折算等值美元；未订阅时显示 AI Gateway 余额。"
+description: "在小组件中显示 Vercel Token Pass 的 5 小时与每月额度，支持按模型折算等值美元；未订阅时显示 AI Gateway 余额，点按小组件刷新数据。"
 author: "usxs"
 
 env_schema:
@@ -34,9 +33,6 @@ env_schema:
       - "DeepSeek V4.1 Flash 1017"
       - "DeepSeek V4.1 Flash 1214"
       - "Amazon Ergo 1.0"
-  VERCEL_SCOPE:
-    name: Vercel 范围
-    description: Vercel 用户名或 Team slug；填写后点按小组件直接打开对应 AI Gateway 页面
   REFRESH_MINUTES:
     name: 刷新间隔（分钟）
     description: 默认 30，允许 15–240
