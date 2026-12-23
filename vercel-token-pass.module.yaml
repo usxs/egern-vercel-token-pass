@@ -1,0 +1,24 @@
+# Vercel Token Pass 用量 · Egern 模块
+#
+# 使用前：
+# 1. 在 Egern 的「工具 → 模块」中添加本文件的 URL 并启用：
+#    https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-token-pass.module.yaml
+# 2. 在模块的 Env 中填 VERCEL_AI_GATEWAY_API_KEY（标准 AI Gateway API
+#    Key；Token Pass 专属 Key 无法读取 /v1/credits）。
+# 3. 到小组件页面添加「Vercel Token Pass」。
+#
+# 不要把 API Key 写进本文件。
+
+name: "Vercel Token Pass 用量"
+description: "在小组件中显示 Vercel Token Pass 的 5 小时与每月额度；未订阅时显示 AI Gateway 余额。"
+author: "usxs"
+
+scriptings:
+  - generic:
+      name: "vercel-token-pass-usage"
+      script_url: "https://raw.githubusercontent.com/usxs/egern-vercel-token-pass/main/vercel-token-pass-usage.js"
+      timeout: 20
+
+widgets:
+  - name: "Vercel Token Pass"
+    script_name: "vercel-token-pass-usage"

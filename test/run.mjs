@@ -1,0 +1,796 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const sourcePath = join(here, '..', 'vercel-token-pass-usage.js');
+const source = await readFile(sourcePath, 'utf8');
+
+const runnable = source.replace('export default async function', 'async function __widget');
+const widget = new Function(runnable + '\nreturn __widget;')();
+
+const now = Date.now();
+const iso = (ms) => new Date(now + ms).toISOString();
+
+const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
+const CONSOLE_URL = 'https://vercel.com/dashboard/ai-gateway';
+const CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
+
+function windowFixture(overrides = {}) {
+  return {
+    limit: '1.00',
+    used: '0.25',
+    started_at: iso(-2 * 3600e3),
+    resets_at: iso(3 * 3600e3 + 10 * 60e3),
+    ...overrides,
+  };
+}
+
+function passBody(overrides = {}) {
+  return {
+    balance: '38.57',
+    total_used: '4.50',
+    token_pass: {
+      granted: '5.00',
+      remaining: '3.75',
+      resets_at: iso(18 * 86400e3),
+      window: windowFixture(),
+      ...overrides.pass,
+    },
+    ...(overrides.top || {}),
+  };
+}
+
+function plusBody() {
+  return {
+    balance: '38.57',
+    total_used: '4.50',
+    token_pass: {
+      granted: '20.00',
+      remaining: '12.50',
+      resets_at: iso(12 * 86400e3),
+      window: null,
+    },
+  };
+}
+
+function createCtx({ family = 'systemMedium', env = {}, response, cache = null, omitFamily = false } = {}) {
+  const storage = new Map();
+  if (cache) storage.set(CACHE_KEY, cache);
+
+  const ctx = {
+    env: { VERCEL_AI_GATEWAY_API_KEY: 'sk-test-key', ...env },
+    storage: {
+      getJSON(key) {
+        return storage.has(key) ? storage.get(key) : null;
+      },
+      setJSON(key, value) {
+        storage.set(key, value);
+      },
+    },
+    http: {
+      async get(url, options) {
+        if (typeof response === 'function') return response(url, options);
+        return response;
+      },
+    },
+    _storage: storage,
+  };
+  if (!omitFamily) ctx.widgetFamily = family;
+  return ctx;
+}
+
+function response(status, body) {
+  return {
+    status,
+    async json() {
+      return body;
+    },
+  };
+}
+
+function brokenJsonResponse(status = 200) {
+  return {
+    status,
+    async json() {
+      throw new SyntaxError('Unexpected token < in JSON');
+    },
+  };
+}
+
+const allowedTypes = new Set(['widget', 'stack', 'text', 'image', 'spacer', 'date']);
+const badText = /NaN|Infinity|\[object |\$undefined/;
+
+function validateColor(value, path) {
+  if (value === undefined) return;
+  if (typeof value === 'string') {
+    if (!/^#[0-9a-fA-F]{3,8}$/.test(value)) throw new Error(`${path}: bad color ${value}`);
+    return;
+  }
+  if (!value || typeof value !== 'object' || !value.light || !value.dark) {
+    throw new Error(`${path}: bad color object`);
+  }
+}
+
+function validate(node, path = 'root', family = '') {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+    throw new Error(`${path}: expected an object`);
+  }
+  if (!allowedTypes.has(node.type)) {
+    throw new Error(`${path}: bad type ${JSON.stringify(node.type)}`);
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (value === undefined) throw new Error(`${path}.${key}: undefined`);
+  }
+  if (node.type === 'text') {
+    if (typeof node.text !== 'string' || node.text.length === 0) {
+      throw new Error(`${path}: text must be a non-empty string`);
+    }
+    if (badText.test(node.text) || node.text === 'undefined') {
+      throw new Error(`${path}: suspicious text ${JSON.stringify(node.text)}`);
+    }
+    if (!node.font || typeof node.font.size === 'undefined') {
+      throw new Error(`${path}: text missing font.size`);
+    }
+    validateColor(node.textColor, `${path}.textColor`);
+  }
+  if (node.type === 'image' && (typeof node.src !== 'string' || !node.src)) {
+    throw new Error(`${path}: image missing src`);
+  }
+  if (node.type === 'image') validateColor(node.color, `${path}.color`);
+  if (node.type === 'date' && (typeof node.date !== 'string' || Number.isNaN(Date.parse(node.date)))) {
+    throw new Error(`${path}: date missing / invalid`);
+  }
+  if (node.type === 'stack') {
+    if (node.width !== undefined && !Number.isFinite(node.width)) throw new Error(`${path}.width: not a number`);
+    if (node.height !== undefined && !Number.isFinite(node.height)) throw new Error(`${path}.height: not a number`);
+    if (node.padding !== undefined) {
+      const p = Array.isArray(node.padding) ? node.padding : [node.padding];
+      if (!p.every((n) => Number.isFinite(n) && n >= 0)) throw new Error(`${path}.padding: invalid`);
+    }
+    validateColor(node.backgroundColor, `${path}.backgroundColor`);
+    validateColor(node.borderColor, `${path}.borderColor`);
+    if (node.backgroundGradient && node.backgroundGradient.type !== 'linear') {
+      throw new Error(`${path}.backgroundGradient: only linear supported`);
+    }
+    if (node.flex !== undefined && !(Number.isFinite(node.flex) && node.flex > 0)) {
+      throw new Error(`${path}.flex: must be positive`);
+    }
+  }
+  if (node.type === 'spacer' && node.length !== undefined && !Number.isFinite(node.length)) {
+    throw new Error(`${path}.length: not a number`);
+  }
+  if (node.type === 'spacer' && node.length === undefined && node.flex !== undefined) {
+    if (!(Number.isFinite(node.flex) && node.flex > 0)) throw new Error(`${path}.flex: must be positive`);
+  }
+  if (node.children) {
+    if (!Array.isArray(node.children)) throw new Error(`${path}.children: not an array`);
+    node.children.forEach((child, i) => validate(child, `${path}.children[${i}]`, family));
+  }
+  if (node.type === 'widget') {
+    if (!node.children || !node.children.length) throw new Error(`${path}: empty widget`);
+    if (node.refreshAfter && Number.isNaN(Date.parse(node.refreshAfter))) {
+      throw new Error(`${path}: bad refreshAfter`);
+    }
+    const isLockScreen = family.startsWith('accessory');
+    if (node.padding === undefined && !isLockScreen) {
+      // Home widgets always carry explicit padding; lock screen roots are bare stacks.
+    }
+  }
+}
+
+function collectText(node, out = []) {
+  if (node.type === 'text') out.push(node.text);
+  if (node.type === 'date') out.push('[date]');
+  if (node.children) node.children.forEach((child) => collectText(child, out));
+  return out;
+}
+
+function collectImages(node, out = []) {
+  if (node.type === 'image') out.push(node.src);
+  if (node.children) node.children.forEach((child) => collectImages(child, out));
+  return out;
+}
+
+function findWidgets(node, out = []) {
+  if (node.type === 'widget') out.push(node);
+  if (node.children) node.children.forEach((child) => findWidgets(child, out));
+  return out;
+}
+
+const families = [
+  'systemSmall',
+  'systemMedium',
+  'systemLarge',
+  'accessoryInline',
+  'accessoryCircular',
+  'accessoryRectangular',
+];
+
+const fixtures = {
+  pass: passBody(),
+  plus: plusBody(),
+  noPass: { balance: '38.57', total_used: '0.00', token_pass: null },
+  noPassZero: { balance: '0.00', token_pass: null },
+  idle: passBody({
+    pass: {
+      remaining: '5.00',
+      window: windowFixture({ used: '0', started_at: null, resets_at: null }),
+    },
+  }),
+  exhausted: passBody({ pass: { remaining: '0.00' } }),
+  exhaustedNegative: passBody({ pass: { remaining: '-0.15' } }),
+  legacy: {
+    balance: '12.00',
+    token_pass: {
+      remaining: '12.34',
+      resets_at: iso(9 * 86400e3),
+      window: windowFixture({ limit: '4.00', used: '1.25' }),
+    },
+  },
+  missingMonthly: passBody({ pass: { remaining: null } }),
+  overLimit: passBody({ pass: { window: windowFixture({ limit: '1.00', used: '2.00' }) } }),
+};
+
+const results = [];
+
+async function expect(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (error) {
+    results.push({ name, ok: false, error: error.message });
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function assertIncludes(texts, values, label = '') {
+  for (const value of values) {
+    assert(texts.includes(value), `${label} missing ${JSON.stringify(value)} in: ${texts.join(' | ')}`);
+  }
+}
+
+function assertExcludes(texts, values, label = '') {
+  for (const value of values) {
+    assert(!texts.includes(value), `${label} unexpected ${JSON.stringify(value)} in: ${texts.join(' | ')}`);
+  }
+}
+
+function assertNoSubstring(texts, value, label = '') {
+  assert(!texts.some((t) => t.includes(value)), `${label} unexpected substring ${JSON.stringify(value)} in: ${texts.join(' | ')}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* Happy paths                                                         */
+/* ------------------------------------------------------------------ */
+
+await expect('all families render valid DSL for every fixture', async () => {
+  for (const [fixtureName, body] of Object.entries(fixtures)) {
+    for (const family of families) {
+      const ctx = createCtx({ family, response: response(200, body) });
+      const dsl = await widget(ctx);
+      validate(dsl, `root(${fixtureName}/${family})`, family);
+      assert(dsl.type === 'widget', `${fixtureName}/${family}: root is not widget`);
+    }
+  }
+});
+
+await expect('medium: shows 5h + monthly usage, amounts, resets, no extra balance', async () => {
+  const ctx = createCtx({ response: response(200, passBody()) });
+  const dsl = await widget(ctx);
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25 / $1.00', '$0.75 可用', '$3.75 剩余 / $5.00', '$1.25 已用'], 'medium');
+  assert(texts.filter((t) => t === '25%').length === 2, 'both tiers should be 25%');
+  assert(texts.some((t) => t.includes('后重置')), 'missing reset countdown');
+  assert(texts.includes('[date]'), 'missing relative fetched date');
+  assertNoSubstring(texts, '38.57', 'medium');
+  assertNoSubstring(texts, 'AI Gateway 余额', 'medium');
+  assert(dsl.refreshAfter, 'missing refreshAfter');
+  assert(dsl.url === CONSOLE_URL, `unexpected url ${dsl.url}`);
+  assert(dsl.children[0].backgroundGradient, 'missing card background');
+  assert(collectImages(dsl).includes('sf-symbol:triangle.fill'), 'missing brand icon');
+  assert(!texts.includes('缓存'), 'fresh response must not be stale');
+});
+
+await expect('small: compact rows, no relative date, no per-row reset in top line', async () => {
+  const ctx = createCtx({ family: 'systemSmall', response: response(200, passBody()) });
+  const dsl = await widget(ctx);
+  validate(dsl, 'root', 'systemSmall');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25 / $1.00', '$3.75 剩余 / $5.00'], 'small');
+  assert(texts.some((t) => /后重置$/.test(t)), 'small should show compact reset countdown');
+  assert(!texts.includes('[date]'), 'small should not include the relative date');
+  assertNoSubstring(texts, '38.57', 'small');
+});
+
+await expect('medium/small: reset countdown format is human readable', async () => {
+  const body = passBody({
+    pass: {
+      window: windowFixture({ resets_at: iso(2 * 3600e3 + 15 * 60e3 + 30e3) }),
+      resets_at: iso(18 * 86400e3 + 4 * 3600e3 + 30e3),
+    },
+  });
+  const medium = collectText(await widget(createCtx({ response: response(200, body) })));
+  assert(medium.includes('2小时15分后重置'), `medium window reset wrong: ${medium.join(' | ')}`);
+  assert(medium.includes('18天4小时后重置'), `medium monthly reset wrong: ${medium.join(' | ')}`);
+
+  const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, body) })));
+  assert(small.includes('2h15m后重置'), `small window reset wrong: ${small.join(' | ')}`);
+  assert(small.includes('18d4h后重置'), `small monthly reset wrong: ${small.join(' | ')}`);
+});
+
+await expect('percent formatting: integer vs one decimal', async () => {
+  const body = passBody({ pass: { granted: '3.00', remaining: '2.00' } });
+  const texts = collectText(await widget(createCtx({ response: response(200, body) })));
+  assertIncludes(texts, ['33.3%', '25%'], 'percent');
+  assertIncludes(texts, ['$2.00 剩余 / $3.00', '$1.00 已用'], 'monthly amount');
+});
+
+await expect('idle window: 0%, 空闲, no window countdown', async () => {
+  const dsl = await widget(createCtx({ response: response(200, fixtures.idle) }));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '空闲', '0%', '$0.00 / $1.00', '$1.00 可用', '$5.00 剩余 / $5.00'], 'idle');
+  assert(texts.filter((t) => t.includes('后重置')).length === 1, 'only monthly should have countdown while idle');
+
+  const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.idle) })));
+  assertIncludes(small, ['空闲', '0%'], 'idle small');
+});
+
+await expect('Token Pass Plus: monthly only, PLUS pill and note', async () => {
+  const mediumDsl = await widget(createCtx({ response: response(200, plusBody()) }));
+  validate(mediumDsl, 'root', 'systemMedium');
+  const medium = collectText(mediumDsl);
+  assertIncludes(medium, ['PLUS', '每月', '37.5%', 'Token Pass Plus 不含 5 小时限制'], 'plus medium');
+  assert(!medium.includes('5 小时'), 'Plus medium should only mention 5 小时 inside the note');
+  assert(medium.filter((t) => t === '已用').length === 1, 'Plus medium should render exactly one usage row');
+
+  const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, plusBody()) }));
+  validate(smallDsl, 'root', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['PLUS', '每月', '37.5%', '无 5 小时限制'], 'plus small');
+  assert(!small.includes('5 小时'), 'plus small should not have 5-hour row');
+
+  const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, plusBody()) })));
+  assert(inline[0] === 'Token Pass+ 37.5%', `plus inline wrong: ${inline.join(' | ')}`);
+
+  const circular = collectText(await widget(createCtx({ family: 'accessoryCircular', response: response(200, plusBody()) })));
+  assertIncludes(circular, ['Token Pass+', '38%', '每月'], 'plus circular');
+
+  const rect = collectText(await widget(createCtx({ family: 'accessoryRectangular', response: response(200, plusBody()) })));
+  assertIncludes(rect, ['每月', '37.5%', '无 5 小时限制'], 'plus rectangular');
+});
+
+await expect('exhausted monthly: hides 5h row, 100%, 已用尽', async () => {
+  for (const [name, body] of [
+    ['zero', fixtures.exhausted],
+    ['negative', fixtures.exhaustedNegative],
+  ]) {
+    const dsl = await widget(createCtx({ response: response(200, body) }));
+    validate(dsl, `root(${name})`, 'systemMedium');
+    const texts = collectText(dsl);
+    assertNoSubstring(texts, '5 小时', name);
+    assertIncludes(texts, ['每月', '100%', '已用尽', '$0.00 剩余 / $5.00'], name);
+    assertNoSubstring(texts, '$0.00 已用', name);
+    assert(texts.some((t) => t.includes('后重置')), `${name}: missing monthly reset`);
+  }
+
+  const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.exhausted) })));
+  assert(inline[0] === 'Token Pass 100%', `exhausted inline wrong: ${inline.join(' | ')}`);
+
+  const rectangular = collectText(await widget(createCtx({ family: 'accessoryRectangular', response: response(200, fixtures.exhausted) })));
+  assertIncludes(rectangular, ['每月', '100%'], 'exhausted rectangular');
+  assert(!rectangular.includes('5 小时'), 'exhausted rectangular should not have 5h row');
+});
+
+await expect('over-limit window is clamped to 100%', async () => {
+  const texts = collectText(await widget(createCtx({ response: response(200, fixtures.overLimit) })));
+  assertIncludes(texts, ['100%'], 'overLimit');
+  assert(!texts.some((t) => t.includes('200%')), 'percent should be clamped');
+});
+
+await expect('legacy response without granted: amount-only monthly row', async () => {
+  const dsl = await widget(createCtx({ response: response(200, fixtures.legacy) }));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '每月', '31.3%', '$12.34 剩余', '$1.25 / $4.00'], 'legacy medium');
+  assert(!texts.some((t) => t.includes('NaN')), 'legacy should not produce NaN');
+
+  const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.legacy) })));
+  assert(inline[0] === 'Token Pass 31.3% / $12.34', `legacy inline wrong: ${inline.join(' | ')}`);
+
+  const circular = collectText(await widget(createCtx({ family: 'accessoryCircular', response: response(200, fixtures.legacy) })));
+  assertIncludes(circular, ['31%', '5 小时'], 'legacy circular');
+});
+
+await expect('partial payload: monthly unreadable keeps 5h row with warning', async () => {
+  const medium = collectText(await widget(createCtx({ response: response(200, fixtures.missingMonthly) })));
+  assertIncludes(medium, ['5 小时', '25%', '月度 Token Pass 余额不可读，仅显示 5 小时窗口'], 'missingMonthly medium');
+  assert(!medium.includes('每月'), 'missingMonthly medium should not show monthly row');
+
+  const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.missingMonthly) })));
+  assertIncludes(small, ['5 小时', '25%', '月度余额不可读'], 'missingMonthly small');
+});
+
+/* ------------------------------------------------------------------ */
+/* No active Token Pass                                                */
+/* ------------------------------------------------------------------ */
+
+await expect('no Pass (balance 38.57): shows AI Gateway balance instead of tiers', async () => {
+  const dsl = await widget(createCtx({ response: response(200, fixtures.noPass) }));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['没有生效中的 Token Pass', 'AI Gateway 余额', '$38.57'], 'noPass medium');
+  assert(!texts.includes('5 小时') && !texts.includes('每月'), 'noPass medium should not show tier labels');
+  assert(dsl.url === CONSOLE_URL, 'noPass should link to console');
+
+  const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.noPass) }));
+  validate(smallDsl, 'root', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['未开通 Token Pass', '当前没有生效中的订阅', 'AI Gateway 余额', '$38.57'], 'noPass small');
+
+  const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.noPass) })));
+  assert(inline[0] === '无 Token Pass · 余额 $38.57', `noPass inline wrong: ${inline.join(' | ')}`);
+
+  const circular = collectText(await widget(createCtx({ family: 'accessoryCircular', response: response(200, fixtures.noPass) })));
+  assertIncludes(circular, ['AI Gateway', '$38.57', '无 Token Pass'], 'noPass circular');
+
+  const rect = collectText(await widget(createCtx({ family: 'accessoryRectangular', response: response(200, fixtures.noPass) })));
+  assertIncludes(rect, ['无生效中的 Token Pass', 'AI Gateway 余额 $38.57'], 'noPass rectangular');
+});
+
+await expect('no Pass with token_pass key missing but balance present', async () => {
+  const texts = collectText(await widget(createCtx({ response: response(200, { balance: '38.57' }) })));
+  assertIncludes(texts, ['没有生效中的 Token Pass', '$38.57'], 'missing token_pass key');
+});
+
+await expect('no Pass with zero balance displays $0.00', async () => {
+  const texts = collectText(await widget(createCtx({ response: response(200, fixtures.noPassZero) })));
+  assertIncludes(texts, ['没有生效中的 Token Pass', '$0.00'], 'noPassZero');
+});
+
+await expect('no Pass without usable balance still renders cleanly', async () => {
+  for (const family of ['systemSmall', 'systemMedium', 'accessoryInline', 'accessoryCircular', 'accessoryRectangular']) {
+    const dsl = await widget(createCtx({ family, response: response(200, { balance: 'abc', token_pass: null }) }));
+    validate(dsl, `root(noBalance/${family})`, family);
+    const texts = collectText(dsl);
+    assert(!texts.some((t) => t.includes('$')), `${family}: should not show a balance string`);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Malformed payloads                                                  */
+/* ------------------------------------------------------------------ */
+
+await expect('malformed payloads render 接口已变化', async () => {
+  const badBodies = [
+    {},
+    { balance: '5.00', token_pass: 'yes' },
+    { token_pass: {} },
+    { token_pass: { granted: '5', remaining: null, window: null } },
+    { token_pass: { window: { limit: '0', used: '0' } } },
+    { token_pass: { granted: '5', remaining: '3', window: { limit: '1', used: 'abc' } } },
+    { token_pass: [] },
+    null,
+    'oops',
+    [],
+  ];
+  for (const body of badBodies) {
+    for (const family of ['systemMedium', 'accessoryInline']) {
+      const dsl = await widget(createCtx({ family, response: response(200, body) }));
+      validate(dsl, `root(bad/${family})`, family);
+      const texts = collectText(dsl);
+      assert(texts.some((t) => t.includes('接口已变化')), `${family} ${JSON.stringify(body)} -> ${texts.join(' | ')}`);
+    }
+  }
+});
+
+await expect('invalid token_pass fields never produce NaN', async () => {
+  const body = {
+    balance: 'abc',
+    token_pass: {
+      granted: '5',
+      remaining: 'not-a-number',
+      resets_at: 'not-a-date',
+      window: { limit: '1', used: '0.50', started_at: 'bad', resets_at: 'also-bad' },
+    },
+  };
+  const dsl = await widget(createCtx({ response: response(200, body) }));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['5 小时', '50%', '重置时间未知'], 'invalid fields');
+});
+
+/* ------------------------------------------------------------------ */
+/* Errors                                                              */
+/* ------------------------------------------------------------------ */
+
+await expect('missing key: setup card with env hint (all families)', async () => {
+  for (const family of families) {
+    const dsl = await widget(createCtx({ family, env: { VERCEL_AI_GATEWAY_API_KEY: '   ' } }));
+    validate(dsl, `root(missing/${family})`, family);
+  }
+  const texts = collectText(await widget(createCtx({ env: { VERCEL_AI_GATEWAY_API_KEY: '' } })));
+  assertIncludes(texts, ['需要 API Key', 'VERCEL_AI_GATEWAY_API_KEY', '点按打开 AI Gateway 控制台'], 'missing key');
+});
+
+await expect('HTTP error mappings', async () => {
+  const cases = [
+    [401, { error: 'unauthorized' }, 'Key 无效'],
+    [403, { error: 'forbidden' }, '无权读取'],
+    [404, { error: 'not found' }, '接口不可用'],
+    [429, { error: 'too many requests' }, '查询太频繁'],
+    [500, { error: 'boom' }, '服务不可用'],
+    [503, { error: 'down' }, '服务不可用'],
+    [400, { error: 'bad request' }, '请求失败'],
+    [418, { error: 'teapot' }, '请求失败'],
+  ];
+  for (const [status, body, title] of cases) {
+    for (const family of ['systemSmall', 'systemMedium', 'accessoryInline', 'accessoryCircular', 'accessoryRectangular']) {
+      const dsl = await widget(createCtx({ family, response: response(status, body) }));
+      validate(dsl, `root(${status}/${family})`, family);
+      assert(collectText(dsl).some((t) => t.includes(title)), `${status}/${family}: expected ${title}`);
+    }
+  }
+  const forbidden = collectText(await widget(createCtx({ response: response(403, {}) })));
+  assert(forbidden.some((t) => t.includes('Token Pass 专属 Key')), '403 should mention Token Pass-scoped key');
+  assert(forbidden.some((t) => t.includes('标准 AI Gateway API Key')), '403 should mention standard key');
+});
+
+await expect('non-JSON 200 response: 接口已变化', async () => {
+  for (const family of ['systemSmall', 'systemMedium', 'accessoryInline']) {
+    const dsl = await widget(createCtx({ family, response: brokenJsonResponse(200) }));
+    validate(dsl, `root(nonjson/${family})`, family);
+    assert(collectText(dsl).some((t) => t.includes('接口已变化')), `${family}: expected bad_shape title`);
+  }
+});
+
+await expect('network failure without cache: 连接失败 + retry refreshAfter', async () => {
+  const dsl = await widget(
+    createCtx({
+      response: () => {
+        throw new Error('offline');
+      },
+    })
+  );
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['连接失败', '检查网络或代理后，等待下一次自动刷新。'], 'network');
+  assert(!Number.isNaN(Date.parse(dsl.refreshAfter)), 'error card should carry refreshAfter');
+  assert(dsl.url === CONSOLE_URL, 'error card should link to console');
+});
+
+/* ------------------------------------------------------------------ */
+/* Request shape                                                       */
+/* ------------------------------------------------------------------ */
+
+await expect('request uses /v1/credits with Bearer key and timeout', async () => {
+  const calls = [];
+  const ctx = createCtx({
+    env: { VERCEL_AI_GATEWAY_API_KEY: '  sk-trimmed  ' },
+    response: async (url, options) => {
+      calls.push({ url, options });
+      return response(200, passBody());
+    },
+  });
+  await widget(ctx);
+  assert(calls.length === 1, `expected one request, got ${calls.length}`);
+  assert(calls[0].url === CREDITS_URL, `unexpected url ${calls[0].url}`);
+  assert(calls[0].options.headers.Authorization === 'Bearer sk-trimmed', 'Authorization should be trimmed Bearer');
+  assert(calls[0].options.headers.Accept === 'application/json', 'missing Accept header');
+  assert(calls[0].options.timeout === 8000, 'timeout should be 8000');
+});
+
+await expect('VERCEL_CREDITS_URL overrides endpoint', async () => {
+  let seen = '';
+  const ctx = createCtx({
+    env: { VERCEL_CREDITS_URL: 'https://example.com/custom-credits' },
+    response: async (url) => {
+      seen = url;
+      return response(200, passBody());
+    },
+  });
+  await widget(ctx);
+  assert(seen === 'https://example.com/custom-credits', `override not used: ${seen}`);
+});
+
+/* ------------------------------------------------------------------ */
+/* Cache behaviour                                                     */
+/* ------------------------------------------------------------------ */
+
+await expect('network failure with cache: stale cached values + 缓存 label', async () => {
+  const cache = { usage: { noPass: false, plan: 'Token Pass', tiers: [{ key: 'fiveHour', label: '5 小时', short: '5时', percent: 53, resetsAt: iso(3600e3), idle: false, limit: 1, used: 0.53 }, { key: 'monthly', label: '每月', short: '月', percent: 26, resetsAt: iso(86400e3), granted: 5, remaining: 3.7 }], balance: null, warning: null }, fetchedAt: now - 10 * 60e3 };
+  const dsl = await widget(
+    createCtx({
+      cache,
+      response: () => {
+        throw new Error('offline');
+      },
+    })
+  );
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['缓存', '5 小时', '53%', '26%'], 'stale network');
+  assert(collectImages(dsl).includes('sf-symbol:exclamationmark.triangle.fill'), 'stale marker should use warning icon');
+});
+
+await expect('500 and bad_shape fall back to cache; fresh success overwrites cache', async () => {
+  // Use the real parsed usage from a first successful call.
+  const firstCtx = createCtx({ response: response(200, passBody()) });
+  await widget(firstCtx);
+  const stored = firstCtx._storage.get(CACHE_KEY);
+  assert(stored && stored.usage && stored.usage.plan === 'Token Pass', 'success should write cache');
+  assert(typeof stored.fetchedAt === 'number', 'cache should include fetchedAt');
+
+  for (const failing of [response(500, {}), brokenJsonResponse(200), response(429, {})]) {
+    const ctx = createCtx({ cache: structuredClone(stored), response: failing });
+    const dsl = await widget(ctx);
+    validate(dsl, 'root', 'systemMedium');
+    const texts = collectText(dsl);
+    assertIncludes(texts, ['缓存', '25%'], 'cache fallback');
+  }
+});
+
+await expect('401/403 do not use cache fallback', async () => {
+  const firstCtx = createCtx({ response: response(200, passBody()) });
+  await widget(firstCtx);
+  const stored = firstCtx._storage.get(CACHE_KEY);
+
+  for (const [status, title] of [[401, 'Key 无效'], [403, '无权读取']]) {
+    const texts = collectText(await widget(createCtx({ cache: structuredClone(stored), response: response(status, {}) })));
+    assert(texts.some((t) => t.includes(title)), `${status}: expected ${title}`);
+    assert(!texts.includes('缓存'), `${status}: should not be marked stale`);
+  }
+});
+
+await expect('cache older than 7 days is ignored', async () => {
+  const firstCtx = createCtx({ response: response(200, passBody()) });
+  await widget(firstCtx);
+  const stored = firstCtx._storage.get(CACHE_KEY);
+  stored.fetchedAt = now - 8 * 86400e3;
+
+  const texts = collectText(
+    await widget(
+      createCtx({
+        cache: stored,
+        response: () => {
+          throw new Error('offline');
+        },
+      })
+    )
+  );
+  assertIncludes(texts, ['连接失败'], 'expired cache');
+  assert(!texts.includes('缓存'), 'expired cache should not show stale label');
+});
+
+await expect('broken storage never breaks the widget', async () => {
+  const ctx = createCtx({ response: response(200, passBody()) });
+  ctx.storage = {
+    getJSON() {
+      throw new Error('disk read failed');
+    },
+    setJSON() {
+      throw new Error('disk write failed');
+    },
+  };
+  const dsl = await widget(ctx);
+  validate(dsl, 'root', 'systemMedium');
+  assertIncludes(collectText(dsl), ['25%'], 'broken storage');
+
+  const offline = createCtx({
+    response: () => {
+      throw new Error('offline');
+    },
+  });
+  offline.storage.getJSON = () => {
+    throw new Error('disk read failed');
+  };
+  const errorDsl = await widget(offline);
+  validate(errorDsl, 'root', 'systemMedium');
+  assertIncludes(collectText(errorDsl), ['连接失败'], 'broken storage offline');
+});
+
+await expect('ctx.storage missing entirely still renders', async () => {
+  const ctx = createCtx({ response: response(200, passBody()) });
+  delete ctx.storage;
+  const dsl = await widget(ctx);
+  validate(dsl, 'root', 'systemMedium');
+  assertIncludes(collectText(dsl), ['25%'], 'no storage');
+});
+
+/* ------------------------------------------------------------------ */
+/* refreshAfter                                                        */
+/* ------------------------------------------------------------------ */
+
+function refreshMinutesOf(dsl) {
+  return Math.round((Date.parse(dsl.refreshAfter) - Date.now()) / 60000);
+}
+
+await expect('refreshAfter defaults to 30 minutes', async () => {
+  const dsl = await widget(createCtx({ response: response(200, passBody()) }));
+  const minutes = refreshMinutesOf(dsl);
+  assert(minutes >= 29 && minutes <= 30, `default refreshAfter was ${minutes}`);
+});
+
+await expect('refreshAfter honours REFRESH_MINUTES', async () => {
+  const dsl = await widget(createCtx({ env: { REFRESH_MINUTES: '45' }, response: response(200, passBody()) }));
+  const minutes = refreshMinutesOf(dsl);
+  assert(minutes >= 44 && minutes <= 45, `refreshAfter was ${minutes}`);
+});
+
+await expect('refreshAfter clamps to 15...240 and ignores junk', async () => {
+  const low = await widget(createCtx({ env: { REFRESH_MINUTES: '2' }, response: response(200, passBody()) }));
+  assert(refreshMinutesOf(low) >= 14 && refreshMinutesOf(low) <= 15, 'low clamp failed');
+
+  const high = await widget(createCtx({ env: { REFRESH_MINUTES: '999' }, response: response(200, passBody()) }));
+  assert(refreshMinutesOf(high) >= 239 && refreshMinutesOf(high) <= 240, 'high clamp failed');
+
+  const junk = await widget(createCtx({ env: { REFRESH_MINUTES: 'abc' }, response: response(200, passBody()) }));
+  assert(refreshMinutesOf(junk) >= 29 && refreshMinutesOf(junk) <= 30, 'junk should fall back to 30');
+});
+
+/* ------------------------------------------------------------------ */
+/* Defaults / fatal                                                    */
+/* ------------------------------------------------------------------ */
+
+await expect('missing widgetFamily defaults to medium home card', async () => {
+  const ctx = createCtx({ response: response(200, passBody()), omitFamily: true });
+  const dsl = await widget(ctx);
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['Vercel', 'Token Pass', '5 小时'], 'default family');
+});
+
+await expect('null/undefined ctx renders fatal card rather than throwing', async () => {
+  for (const ctx of [null, undefined]) {
+    const dsl = await widget(ctx);
+    validate(dsl, 'root(null-ctx)', 'systemMedium');
+    assertIncludes(collectText(dsl), ['脚本运行出错'], 'null ctx');
+  }
+});
+
+await expect('unexpected exception: renders visible error card (home + lock screens)', async () => {
+  function throwingCtx(family) {
+    return {
+      widgetFamily: family,
+      get env() {
+        throw new Error('boom');
+      },
+    };
+  }
+
+  const dsl = await widget(throwingCtx('systemMedium'));
+  validate(dsl, 'root', 'systemMedium');
+  const texts = collectText(dsl);
+  assertIncludes(texts, ['脚本运行出错', 'boom'], 'fatal medium');
+
+  for (const family of ['systemSmall', 'accessoryInline', 'accessoryCircular', 'accessoryRectangular']) {
+    const lockDsl = await widget(throwingCtx(family));
+    validate(lockDsl, `root(fatal/${family})`, family);
+    assert(collectText(lockDsl).length > 0, `${family}: empty fatal card`);
+  }
+});
+
+await expect('http throwing non-Error value still renders network card', async () => {
+  const dsl = await widget(
+    createCtx({
+      response: () => {
+        throw 'offline';
+      },
+    })
+  );
+  validate(dsl, 'root', 'systemMedium');
+  assertIncludes(collectText(dsl), ['连接失败'], 'throw string');
+});
+
+for (const result of results) {
+  console.log(result.ok ? `PASS  ${result.name}` : `FAIL  ${result.name}\n      ${result.error}`);
+}
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed`);
+if (failed) process.exit(1);
