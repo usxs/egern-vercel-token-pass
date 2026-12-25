@@ -736,7 +736,7 @@ await expect('tiny usage keeps visible decimals instead of collapsing to 0% (rep
   assertIncludes(circular, ['0.55%', '5 小时'], 'tiny usage circular');
 });
 
-await expect('official monthly ledger uses granted - remaining; window-bound anomaly falls back to total_used', async () => {
+await expect('monthly prefers total_used when larger; reported mixed usage converts correctly', async () => {
   const rawDsl = await widget(createCtx({ response: response(200, fixtures.reportedMixedUsage) }));
   validate(rawDsl, 'root(reported)', 'systemMedium');
   const raw = collectText(rawDsl);
@@ -773,24 +773,58 @@ await expect('official monthly ledger uses granted - remaining; window-bound ano
   assert(inline[0] === 'Token Pass 0.55% / 11%', `reported inline wrong: ${inline.join(' | ')}`);
 });
 
-await expect('monthly uses granted - remaining even when total_used is larger (no anomaly)', async () => {
-  // remaining 3.75 is not equal to granted - window.used (4.75), so this is a
-  // normal ledger: docs say remaining is the monthly credit and wins.
+await expect('monthly prefers larger cumulative total_used when remaining only tracks recent usage', async () => {
+  // Live /v1/credits payload (2026-12-25): remaining reports granted minus
+  // today's usage (4.929), while total_used is the real monthly cumulative
+  // spend (0.667247709) verified against Vercel's usage API. The larger valid
+  // ledger must win and be converted with the chosen model's factor.
+  const dailyReset = passBody({
+    top: { total_used: '0.667247709' },
+    pass: { granted: '5.00', remaining: '4.929', window: windowFixture({ limit: '1.00', used: '0.0046' }) },
+  });
+  const raw = collectText(await widget(createCtx({ response: response(200, dailyReset) })));
+  assertIncludes(raw, ['0.4%', '13.3%', '$0.67 / $5.00', '$4.33 剩余'], 'daily-reset remaining raw');
+  assertExcludes(raw, ['1.4%', '$0.71 / $5.00', '$4.29 剩余'], 'daily-reset remaining raw');
+  assertNoSubstring(raw, 'NaN', 'daily-reset remaining raw');
+
+  const converted = collectText(
+    await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, dailyReset) }))
+  );
+  assertIncludes(
+    converted,
+    ['0.4%', '13.3%', '$0.05 / $10.00', '$9.95 剩余', '$6.67 / $50.00', '$43.33 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
+    'daily-reset remaining DeepSeek'
+  );
+  assertExcludes(converted, ['1.4%', '$0.71 / $50.00', '$49.29 剩余'], 'daily-reset remaining DeepSeek');
+
+  const small = collectText(
+    await widget(createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, dailyReset) }))
+  );
+  assertIncludes(small, ['0.4%', '13.3%', '$0.09/$20.00', '$13.34/$100.00', '按 GLM 5.3 折算'], 'daily-reset remaining small');
+});
+
+await expect('larger total_used wins, caps at granted, and invalid or lagging total_used falls back to remaining', async () => {
+  const large = collectText(
+    await widget(createCtx({ response: response(200, passBody({ top: { total_used: '4.99' } })) }))
+  );
+  assertIncludes(large, ['99.8%', '$4.99 / $5.00', '$0.01 剩余', '5 小时'], 'large total_used');
+
   for (const [name, body] of [
-    ['large total_used', passBody({ top: { total_used: '4.99' } })],
+    ['total_used == granted', passBody({ top: { total_used: '5.00' } })],
     ['total_used > granted', passBody({ top: { total_used: '9.99' } })],
   ]) {
     const texts = collectText(await widget(createCtx({ response: response(200, body) })));
-    assertIncludes(texts, ['25.0%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], name);
+    assertNoSubstring(texts, '5 小时', name);
+    assertIncludes(texts, ['100%', '已用尽', '$5.00 / $5.00'], name);
   }
 
-  // A window-heavy but still normal remaining must stay on granted - remaining.
+  // Window usage differing from monthly spend no longer suppresses total_used.
   const windowHeavy = passBody({
     top: { total_used: '4.30' },
     pass: { remaining: '3.75', window: windowFixture({ limit: '1', used: '0.40' }) },
   });
   const texts = collectText(await widget(createCtx({ response: response(200, windowHeavy) })));
-  assertIncludes(texts, ['25.0%', '$1.25 / $5.00', '$3.75 剩余'], 'window usage differs from monthly spend');
+  assertIncludes(texts, ['86.0%', '$4.30 / $5.00', '$0.70 剩余', '5 小时'], 'window usage differs from monthly spend');
 });
 
 await expect('window-bound anomaly with total_used reaching granted hides 5h row and reports 100% / 已用尽', async () => {

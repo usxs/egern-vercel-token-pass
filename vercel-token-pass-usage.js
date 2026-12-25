@@ -282,40 +282,26 @@ function parseCredits(body) {
   const usableTotalUsed = totalUsed !== null && totalUsed >= 0 ? totalUsed : null;
   const resetsAt = parseIsoTime(pass.resets_at);
   const rawWindow = pass.window && typeof pass.window === 'object' && !Array.isArray(pass.window) ? pass.window : null;
-  let rawWindowUsed = null;
-  if (rawWindow) {
-    const parsedWindowUsed = parseAmount(rawWindow.used);
-    if (parsedWindowUsed !== null && parsedWindowUsed >= 0) {
-      rawWindowUsed = parsedWindowUsed;
-    }
-  }
 
   const tiers = [];
   let monthly = null;
   let warning = null;
 
   if (granted !== null && granted > 0 && remaining !== null) {
-    // Official /v1/credits docs: `token_pass.remaining` is the remaining
-    // monthly pass credit, so monthly usage is `granted - remaining`. Vercel's
-    // dashboard, Vercel Labs fx, and other Token Pass clients all settle the
-    // monthly ledger from granted/remaining. `total_used` is documented as
-    // lifetime credits used, not the monthly source.
+    // Live /v1/credits responses can report `token_pass.remaining` against only
+    // the current day's / window's usage (e.g. granted 5, monthly total_used
+    // 0.667, remaining still ~4.93), while top-level `total_used` is the
+    // cumulative monthly spend that matches Vercel's usage API and dashboard.
+    // Prefer whichever ledger implies more monthly spend, capped at `granted`;
+    // an invalid, missing, negative, or smaller total_used falls back cleanly
+    // to `granted - remaining`.
     const spentFromRemaining = Math.min(Math.max(granted - remaining, 0), granted);
     const spentFromTotal = usableTotalUsed !== null && usableTotalUsed > 0
       ? Math.min(usableTotalUsed, granted)
       : null;
-
-    // Anomaly fallback: some live payloads report remaining as
-    // `granted - window.used` (remaining mirrors only the active 5-hour
-    // window) while `total_used` already matches the dashboard's monthly
-    // percentage. Only when that exact inconsistency is observed, fall back
-    // to total_used; normal responses always stay on granted - remaining.
-    const remainingTracksWindow = rawWindowUsed !== null
-      && rawWindowUsed > 0
-      && Math.abs(spentFromRemaining - rawWindowUsed) <= 1e-6 * Math.max(1, rawWindowUsed)
-      && spentFromTotal !== null
-      && spentFromTotal > spentFromRemaining;
-    const spent = remainingTracksWindow ? spentFromTotal : spentFromRemaining;
+    const spent = spentFromTotal !== null && spentFromTotal > spentFromRemaining
+      ? spentFromTotal
+      : spentFromRemaining;
     monthly = {
       key: 'monthly',
       label: '每月',
