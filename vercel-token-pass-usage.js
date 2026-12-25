@@ -35,16 +35,27 @@ const MAX_REFRESH_MINUTES = 240;
 // Full-month list-price allowance covered by Token Pass ($5) for each featured
 // model. Token Pass Plus ($20) covers twice as much. Keep this list in sync
 // with the TOKEN_PASS_MODEL picker options in the module YAML.
+//
+// Vercel bills ALL DeepSeek requests on Token Pass at DeepSeek's flat off-peak
+// list price 24/7 (equivalent: $50/month on Token Pass, $100 on Plus). Direct
+// DeepSeek API on-peak rates are 2x, so the `峰时` entries show the equivalent
+// list-price allowance when comparing against those on-peak rates ($100 on
+// Token Pass, $200 on Plus).
+//
 // `short` is used in the narrow systemSmall card so the model footnote fits
 // cleanly without ellipsis.
 const MODELS = [
   { id: 'zai/glm-5.3', name: 'GLM 5.3', short: 'GLM 5.3', equivalent: 100 },
+  { id: 'zai/glm-5.4', name: 'GLM 5.4', short: 'GLM 5.4', equivalent: 75 },
   { id: 'zai/glm-5.3-flash', name: 'GLM 5.3 Flash', short: 'GLM 5.3 Flash', equivalent: 25 },
   { id: 'moonshotai/kimi-k3', name: 'Kimi K3', short: 'Kimi K3', equivalent: 25 },
   { id: 'moonshotai/kimi-k3.1-pro', name: 'Kimi K3.1 Pro', short: 'Kimi K3.1 Pro', equivalent: 25 },
-  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', short: 'DeepSeek V4.1', equivalent: 50 },
-  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', short: 'DeepSeek 1017', equivalent: 50 },
-  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', short: 'DeepSeek 1214', equivalent: 50 },
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash（闲时）', short: 'DeepSeek 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash'] },
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash（峰时）', short: 'DeepSeek 峰时', equivalent: 100 },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（闲时）', short: 'DeepSeek 1017 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1017'] },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（峰时）', short: 'DeepSeek 1017 峰时', equivalent: 100 },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214（闲时）', short: 'DeepSeek 1214 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1214'] },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214（峰时）', short: 'DeepSeek 1214 峰时', equivalent: 100 },
   { id: 'amazon/ergo-1.0', name: 'Amazon Ergo 1.0', short: 'Ergo 1.0', equivalent: 25 },
 ];
 
@@ -275,21 +286,40 @@ function parseCredits(body) {
   const usableTotalUsed = totalUsed !== null && totalUsed >= 0 ? totalUsed : null;
   const resetsAt = parseIsoTime(pass.resets_at);
   const rawWindow = pass.window && typeof pass.window === 'object' && !Array.isArray(pass.window) ? pass.window : null;
+  let rawWindowUsed = null;
+  if (rawWindow) {
+    const parsedWindowUsed = parseAmount(rawWindow.used);
+    if (parsedWindowUsed !== null && parsedWindowUsed >= 0) {
+      rawWindowUsed = parsedWindowUsed;
+    }
+  }
 
   const tiers = [];
   let monthly = null;
   let warning = null;
 
   if (granted !== null && granted > 0 && remaining !== null) {
-    // On Token Pass, `token_pass.remaining` can track only the active 5-hour
-    // window (granted - remaining === window.used in real payloads) while the
-    // dashboard's monthly usage follows the top-level `total_used`. Prefer the
-    // larger of the two signals so neither a stale remaining nor a lagging
-    // total_used can under-report usage.
-    const exhaustedByRemaining = remaining <= 0;
-    const spentFromRemaining = Math.max(0, granted - remaining);
-    const spentFromTotal = usableTotalUsed !== null ? usableTotalUsed : 0;
-    const spent = exhaustedByRemaining ? granted : Math.min(Math.max(spentFromRemaining, spentFromTotal), granted);
+    // Official /v1/credits docs: `token_pass.remaining` is the remaining
+    // monthly pass credit, so monthly usage is `granted - remaining`. Vercel's
+    // dashboard, Vercel Labs fx, and other Token Pass clients all settle the
+    // monthly ledger from granted/remaining. `total_used` is documented as
+    // lifetime credits used, not the monthly source.
+    const spentFromRemaining = Math.min(Math.max(granted - remaining, 0), granted);
+    const spentFromTotal = usableTotalUsed !== null && usableTotalUsed > 0
+      ? Math.min(usableTotalUsed, granted)
+      : null;
+
+    // Anomaly fallback: some live payloads report remaining as
+    // `granted - window.used` (remaining mirrors only the active 5-hour
+    // window) while `total_used` already matches the dashboard's monthly
+    // percentage. Only when that exact inconsistency is observed, fall back
+    // to total_used; normal responses always stay on granted - remaining.
+    const remainingTracksWindow = rawWindowUsed !== null
+      && rawWindowUsed > 0
+      && Math.abs(spentFromRemaining - rawWindowUsed) <= 1e-6 * Math.max(1, rawWindowUsed)
+      && spentFromTotal !== null
+      && spentFromTotal > spentFromRemaining;
+    const spent = remainingTracksWindow ? spentFromTotal : spentFromRemaining;
     monthly = {
       key: 'monthly',
       label: '每月',
@@ -1255,6 +1285,11 @@ function resolveModel(value) {
     if (raw === model.name.toLowerCase() || raw === id || raw === id.split('/').pop()) {
       return model;
     }
+    if (model.aliases) {
+      for (let j = 0; j < model.aliases.length; j++) {
+        if (raw === String(model.aliases[j]).toLowerCase()) return model;
+      }
+    }
   }
   return null;
 }
@@ -1329,13 +1364,16 @@ function formatPercentValue(percent) {
     if (small >= 1) return '1%';
     return (small % 1 === 0 ? small.toFixed(0) : small.toFixed(2).replace(/0$/, '')) + '%';
   }
-  const value = Math.round(percent * 10) / 10;
-  return (value % 1 === 0 ? value.toFixed(0) : value.toFixed(1)) + '%';
+  // Match the Vercel console: whole percentages are truncated, not rounded
+  // (11.98% shows as 11%). Sub-1% values keep two decimals for visibility.
+  if (percent >= 100) return '100%';
+  return Math.floor(percent) + '%';
 }
 
 function formatCircularPercent(percent) {
   if (percent > 0 && percent < 1) return formatPercentValue(percent);
-  return Math.round(percent) + '%';
+  if (percent >= 100) return '100%';
+  return Math.floor(percent) + '%';
 }
 
 function formatMoney(amount) {

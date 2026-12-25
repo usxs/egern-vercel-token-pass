@@ -371,17 +371,20 @@ await addHome('中号 · 网络不可用 · 深色', 'systemMedium', 'offline', 
 await addHome('中号 · GLM 5.3 等值折算 · 浅色', 'systemMedium', passBody, false, {
   env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
 });
-await addHome('小号 · DeepSeek 1214 等值折算 · 浅色', 'systemSmall', passBody, false, {
-  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214' },
+await addHome('中号 · GLM 5.4 等值折算 · 浅色', 'systemMedium', passBody, false, {
+  env: { TOKEN_PASS_MODEL: 'GLM 5.4' },
 });
-await addHome('中号 · Plus · DeepSeek 折算 · 深色', 'systemMedium', plusBody, true, {
-  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash' },
+await addHome('小号 · DeepSeek 1214 闲时折算 · 浅色', 'systemSmall', passBody, false, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214（闲时）' },
+});
+await addHome('中号 · Plus · DeepSeek 闲时折算 · 深色', 'systemMedium', plusBody, true, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash（闲时）' },
 });
 await addHome('小号 · Plus · GLM 5.3 折算 · 浅色', 'systemSmall', plusBody, false, {
   env: { TOKEN_PASS_MODEL: 'GLM 5.3' },
 });
-await addHome('中号 · Plus · DeepSeek 1214 折算 · 深色', 'systemMedium', plusBody, true, {
-  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214' },
+await addHome('中号 · Plus · DeepSeek 1214 峰时对比 · 深色', 'systemMedium', plusBody, true, {
+  env: { TOKEN_PASS_MODEL: 'DeepSeek V4.1 Flash 1214（峰时）' },
 });
 await addHome('小号 · 已用尽 · GLM 5.3 折算 · 浅色', 'systemSmall', exhaustedBody, false, {
   env: { TOKEN_PASS_MODEL: 'GLM 5.3' },

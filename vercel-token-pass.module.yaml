@@ -22,17 +22,21 @@ env_schema:
     description: 标准 Vercel AI Gateway API Key；Token Pass 专属 Key 无法读取额度
   TOKEN_PASS_MODEL:
     name: 折算模型
-    description: 把原始额度换算成所选模型的等值美元；不折算则显示原始额度
+    description: 按 Vercel 官方共享额度换算成所选模型的等值美元。DeepSeek 实际按闲时价计费（Token Pass $50 / Plus $100 等值）；峰时项按直连 API 峰时 2 倍价展示等值对比
     default_value: "不折算"
     options:
       - "不折算"
       - "GLM 5.3"
+      - "GLM 5.4"
       - "GLM 5.3 Flash"
       - "Kimi K3"
       - "Kimi K3.1 Pro"
-      - "DeepSeek V4.1 Flash"
-      - "DeepSeek V4.1 Flash 1017"
-      - "DeepSeek V4.1 Flash 1214"
+      - "DeepSeek V4.1 Flash（闲时）"
+      - "DeepSeek V4.1 Flash（峰时）"
+      - "DeepSeek V4.1 Flash 1017（闲时）"
+      - "DeepSeek V4.1 Flash 1017（峰时）"
+      - "DeepSeek V4.1 Flash 1214（闲时）"
+      - "DeepSeek V4.1 Flash 1214（峰时）"
       - "Amazon Ergo 1.0"
   REFRESH_MINUTES:
     name: 刷新间隔（分钟）
