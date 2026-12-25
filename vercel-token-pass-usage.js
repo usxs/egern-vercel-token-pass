@@ -13,7 +13,7 @@
  * Optional env:
  *   TOKEN_PASS_MODEL            selected model for equivalent-USD display;
  *                               empty or 不折算 shows the raw pass amounts
- *   REFRESH_MINUTES             default 30, clamped to 15...240
+ *   REFRESH_MINUTES             default 15, clamped to 15...240
  *   VERCEL_CREDITS_URL          override the credits endpoint
  *
  * The widget intentionally sets no navigation URL on its root or children:
@@ -28,7 +28,7 @@ const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const ENV_KEY = 'VERCEL_AI_GATEWAY_API_KEY';
 const ENV_MODEL = 'TOKEN_PASS_MODEL';
 const MODEL_OFF_LABEL = '不折算';
-const DEFAULT_REFRESH_MINUTES = 30;
+const DEFAULT_REFRESH_MINUTES = 15;
 const MIN_REFRESH_MINUTES = 15;
 const MAX_REFRESH_MINUTES = 240;
 
@@ -916,7 +916,7 @@ function renderAccessoryCircular(snapshot, model) {
 
   return circularStack([
     text(isPlus(usage) ? 'Token Pass+' : 'Token Pass', 7.5, 'semibold', COLOR.muted, 1),
-    text(Math.round(peak.percent) + '%', 16, 'bold', toneColor(toneOf(peak)), 1, 'Menlo'),
+    text(formatCircularPercent(peak.percent), 16, 'bold', toneColor(toneOf(peak)), 1, 'Menlo'),
     text(peak.label, 7.5, 'medium', COLOR.muted, 1),
   ]);
 }
@@ -1309,8 +1309,20 @@ function formatPercent(tier) {
 
 function formatPercentValue(percent) {
   if (percent === null || percent === undefined || !isFinite(percent)) return '—';
+  if (percent <= 0) return '0%';
+  if (percent < 0.01) return '<0.01%';
+  if (percent < 1) {
+    const small = Math.round(percent * 100) / 100;
+    if (small >= 1) return '1%';
+    return (small % 1 === 0 ? small.toFixed(0) : small.toFixed(2).replace(/0$/, '')) + '%';
+  }
   const value = Math.round(percent * 10) / 10;
   return (value % 1 === 0 ? value.toFixed(0) : value.toFixed(1)) + '%';
+}
+
+function formatCircularPercent(percent) {
+  if (percent > 0 && percent < 1) return formatPercentValue(percent);
+  return Math.round(percent) + '%';
 }
 
 function formatMoney(amount) {

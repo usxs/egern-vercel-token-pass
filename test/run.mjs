@@ -261,6 +261,18 @@ const fixtures = {
   },
   missingMonthly: passBody({ pass: { remaining: null } }),
   overLimit: passBody({ pass: { window: windowFixture({ limit: '1.00', used: '2.00' }) } }),
+  tinyUsage: passBody({
+    pass: {
+      granted: '5',
+      remaining: '4.9944786536',
+      window: windowFixture({
+        limit: '1',
+        used: '0.0055213464',
+        started_at: iso(-3600e3),
+        resets_at: iso(4 * 3600e3),
+      }),
+    },
+  }),
 };
 
 const results = [];
@@ -623,6 +635,58 @@ await expect('Token Pass Plus: auto-detected with or without window and uses the
   const prorated = collectText(proratedDsl);
   assertIncludes(prorated, ['PLUS', '33.3%', '$10.00 / $30.00', '$20.00 剩余', 'Token Pass Plus 不含 5 小时限制', '按 DeepSeek V4.1 Flash 等值折算'], 'prorated Plus');
   assert(!prorated.includes('5 小时'), 'prorated Plus must not render a 5h row');
+});
+
+await expect('tiny usage keeps sub-1% decimals instead of rounding to 0% (reported JSON)', async () => {
+  const body = passBody({
+    pass: {
+      granted: '5',
+      remaining: '4.9944786536',
+      window: windowFixture({
+        limit: '1',
+        used: '0.0055213464',
+        started_at: iso(-3600e3),
+        resets_at: iso(4 * 3600e3),
+      }),
+    },
+  });
+
+  const raw = collectText(await widget(createCtx({ response: response(200, body) })));
+  assertIncludes(raw, ['0.55%', '0.11%', '$0.01 / $1.00', '$0.99 剩余', '$0.01 / $5.00', '$4.99 剩余'], 'tiny usage raw');
+  assertNoSubstring(raw, '已用 0%', 'tiny raw usage');
+
+  const medium = collectText(
+    await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, body) }))
+  );
+  assertIncludes(
+    medium,
+    ['0.55%', '0.11%', '$0.06 / $10.00', '$9.94 剩余', '$0.06 / $50.00', '$49.94 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
+    'tiny usage DeepSeek'
+  );
+  assertNoSubstring(medium, '已用 0%', 'tiny converted usage');
+  assertNoSubstring(medium, '$0.00 /', 'tiny converted usage');
+
+  const circular = collectText(
+    await widget(createCtx({ family: 'accessoryCircular', env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, body) }))
+  );
+  assertIncludes(circular, ['0.55%', '5 小时'], 'tiny usage circular');
+});
+
+await expect('positive usage below 0.01% shows <0.01% in home and circular cards', async () => {
+  const body = passBody({
+    pass: {
+      granted: '5',
+      remaining: '4.9999',
+      window: windowFixture({ limit: '1', used: '0.00001' }),
+    },
+  });
+  const medium = collectText(await widget(createCtx({ response: response(200, body) })));
+  assert(medium.filter((t) => t === '<0.01%').length === 2, `expected two <0.01% labels: ${medium.join(' | ')}`);
+  assertNoSubstring(medium, '已用 0%', 'tiny positive percent');
+  const circular = collectText(
+    await widget(createCtx({ family: 'accessoryCircular', response: response(200, body) }))
+  );
+  assertIncludes(circular, ['<0.01%', '每月'], 'tiny positive circular');
 });
 
 await expect('Token Pass prorated allowance keeps Token Pass multiplier', async () => {
@@ -1091,10 +1155,10 @@ function refreshMinutesOf(dsl) {
   return Math.round((Date.parse(dsl.refreshAfter) - Date.now()) / 60000);
 }
 
-await expect('refreshAfter defaults to 30 minutes', async () => {
+await expect('refreshAfter defaults to 15 minutes', async () => {
   const dsl = await widget(createCtx({ response: response(200, passBody()) }));
   const minutes = refreshMinutesOf(dsl);
-  assert(minutes >= 29 && minutes <= 30, `default refreshAfter was ${minutes}`);
+  assert(minutes >= 14 && minutes <= 15, `default refreshAfter was ${minutes}`);
 });
 
 await expect('refreshAfter honours REFRESH_MINUTES', async () => {
@@ -1111,7 +1175,7 @@ await expect('refreshAfter clamps to 15...240 and ignores junk', async () => {
   assert(refreshMinutesOf(high) >= 239 && refreshMinutesOf(high) <= 240, 'high clamp failed');
 
   const junk = await widget(createCtx({ env: { REFRESH_MINUTES: 'abc' }, response: response(200, passBody()) }));
-  assert(refreshMinutesOf(junk) >= 29 && refreshMinutesOf(junk) <= 30, 'junk should fall back to 30');
+  assert(refreshMinutesOf(junk) >= 14 && refreshMinutesOf(junk) <= 15, 'junk should fall back to 15');
 });
 
 /* ------------------------------------------------------------------ */

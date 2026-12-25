@@ -36,8 +36,8 @@ env_schema:
       - "Amazon Ergo 1.0"
   REFRESH_MINUTES:
     name: 刷新间隔（分钟）
-    description: 默认 30，允许 15–240
-    default_value: "30"
+    description: 默认 15，允许 15–240
+    default_value: "15"
   VERCEL_CREDITS_URL:
     name: 额度接口地址
     description: 一般无需填写；仅 Vercel 调整额度接口地址时覆盖
