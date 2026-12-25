@@ -357,8 +357,8 @@ await expect('medium: shows 5h + monthly usage, amounts, resets, no extra balanc
   const dsl = await widget(ctx);
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25 / $1.00', '$0.75 剩余', '$1.25 / $5.00', '$3.75 剩余'], 'medium');
-  assert(texts.filter((t) => t === '25%').length === 2, 'both tiers should be 25%');
+  assertIncludes(texts, ['5 小时', '每月', '25.0%', '$0.25 / $1.00', '$0.75 剩余', '$1.25 / $5.00', '$3.75 剩余'], 'medium');
+  assert(texts.filter((t) => t === '25.0%').length === 2, 'both tiers should be 25.0%');
   assertNoSubstring(texts, ' 可用', 'medium');
   assertNoSubstring(texts, '剩余 /', 'medium');
   assertNoSubstring(texts, ' 已用', 'medium');
@@ -391,7 +391,7 @@ await expect('small: compact rows, no relative date, no per-row reset in top lin
   const dsl = await widget(ctx);
   validate(dsl, 'root', 'systemSmall');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '25%', '$0.25/$1.00', '$1.25/$5.00'], 'small');
+  assertIncludes(texts, ['5 小时', '每月', '25.0%', '$0.25/$1.00', '$1.25/$5.00'], 'small');
   assert(texts.some((t) => /后重置$/.test(t)), 'small should show compact reset countdown');
   assert(!texts.includes('[date]'), 'small should not include the relative date');
   assertNoSubstring(texts, '38.57', 'small');
@@ -418,15 +418,25 @@ await expect('medium/small: reset countdown format is human readable', async () 
   assert(small.includes('18d4h后重置'), `small monthly reset wrong: ${small.join(' | ')}`);
 });
 
-await expect('percent formatting: whole percentages truncate like the console, sub-1% keeps decimals', async () => {
+await expect('percent formatting: home shows one decimal truncated; lock screens stay integer', async () => {
   const body = passBody({ pass: { granted: '3.00', remaining: '2.00' } });
   const texts = collectText(await widget(createCtx({ response: response(200, body) })));
-  assertIncludes(texts, ['33%', '25%'], 'percent');
+  assertIncludes(texts, ['33.3%', '25.0%'], 'percent');
   assertIncludes(texts, ['$1.00 / $3.00', '$2.00 剩余'], 'monthly amount');
 
   const nearOne = passBody({ pass: { granted: '5.00', remaining: '0.05' } });
   const nearOneTexts = collectText(await widget(createCtx({ response: response(200, nearOne) })));
-  assertIncludes(nearOneTexts, ['99%', '$4.95 / $5.00', '$0.05 剩余'], '99% must not round up');
+  assertIncludes(nearOneTexts, ['99.0%', '$4.95 / $5.00', '$0.05 剩余'], '99.0% must not round up to 100%');
+
+  const inline = collectText(
+    await widget(createCtx({ family: 'accessoryInline', response: response(200, body) }))
+  );
+  assert(inline[0] === 'Token Pass 25% / 33%', `inline should stay integer: ${inline.join(' | ')}`);
+
+  const small = collectText(
+    await widget(createCtx({ family: 'systemSmall', response: response(200, body) }))
+  );
+  assertIncludes(small, ['33.3%', '25.0%'], 'small percent');
 });
 
 await expect('idle window: 0%, 空闲, no window countdown', async () => {
@@ -446,14 +456,14 @@ await expect('Token Pass Plus: monthly only, PLUS pill and note', async () => {
   const mediumDsl = await widget(createCtx({ response: response(200, plusBody()) }));
   validate(mediumDsl, 'root', 'systemMedium');
   const medium = collectText(mediumDsl);
-  assertIncludes(medium, ['PLUS', '每月', '37%', 'Token Pass Plus 不含 5 小时限制'], 'plus medium');
+  assertIncludes(medium, ['PLUS', '每月', '37.5%', 'Token Pass Plus 不含 5 小时限制'], 'plus medium');
   assert(!medium.includes('5 小时'), 'Plus medium should only mention 5 小时 inside the note');
   assert(medium.filter((t) => t === '已用').length === 1, 'Plus medium should render exactly one usage row');
 
   const smallDsl = await widget(createCtx({ family: 'systemSmall', response: response(200, plusBody()) }));
   validate(smallDsl, 'root', 'systemSmall');
   const small = collectText(smallDsl);
-  assertIncludes(small, ['PLUS', '每月', '37%', '无 5 小时限制'], 'plus small');
+  assertIncludes(small, ['PLUS', '每月', '37.5%', '无 5 小时限制'], 'plus small');
   assert(!small.includes('5 小时'), 'plus small should not have 5-hour row');
 
   const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, plusBody()) })));
@@ -498,7 +508,7 @@ await expect('legacy response without granted: amount-only monthly row', async (
   const dsl = await widget(createCtx({ response: response(200, fixtures.legacy) }));
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '31%', '$12.34 剩余', '$1.25 / $4.00', '接口未返回总额度'], 'legacy medium');
+  assertIncludes(texts, ['5 小时', '每月', '31.2%', '$12.34 剩余', '$1.25 / $4.00', '接口未返回总额度'], 'legacy medium');
   assert(texts.filter((t) => t === '$12.34 剩余').length === 1, 'legacy remaining should not be duplicated');
   assert(!texts.some((t) => t.includes('NaN')), 'legacy should not produce NaN');
 
@@ -517,11 +527,11 @@ await expect('legacy response without granted: amount-only monthly row', async (
 
 await expect('partial payload: monthly unreadable keeps 5h row with warning', async () => {
   const medium = collectText(await widget(createCtx({ response: response(200, fixtures.missingMonthly) })));
-  assertIncludes(medium, ['5 小时', '25%', '月度 Token Pass 余额不可读，仅显示 5 小时窗口'], 'missingMonthly medium');
+  assertIncludes(medium, ['5 小时', '25.0%', '月度 Token Pass 余额不可读，仅显示 5 小时窗口'], 'missingMonthly medium');
   assert(!medium.includes('每月'), 'missingMonthly medium should not show monthly row');
 
   const small = collectText(await widget(createCtx({ family: 'systemSmall', response: response(200, fixtures.missingMonthly) })));
-  assertIncludes(small, ['5 小时', '25%', '月度余额不可读'], 'missingMonthly small');
+  assertIncludes(small, ['5 小时', '25.0%', '月度余额不可读'], 'missingMonthly small');
 });
 
 /* ------------------------------------------------------------------ */
@@ -534,12 +544,9 @@ const modelOptions = [
   'GLM 5.3 Flash',
   'Kimi K3',
   'Kimi K3.1 Pro',
-  'DeepSeek V4.1 Flash（闲时）',
-  'DeepSeek V4.1 Flash（峰时）',
-  'DeepSeek V4.1 Flash 1017（闲时）',
-  'DeepSeek V4.1 Flash 1017（峰时）',
-  'DeepSeek V4.1 Flash 1214（闲时）',
-  'DeepSeek V4.1 Flash 1214（峰时）',
+  'DeepSeek V4.1 Flash',
+  'DeepSeek V4.1 Flash 1017',
+  'DeepSeek V4.1 Flash 1214',
   'Amazon Ergo 1.0',
 ];
 
@@ -547,7 +554,7 @@ function modelEnv(value) {
   return { TOKEN_PASS_MODEL: value };
 }
 
-await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 9 models (DeepSeek off-peak/peak) + 不折算', async () => {
+await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 9 fixed models + 不折算, no peak/off-peak copy', async () => {
   const match = yamlSource.match(/  TOKEN_PASS_MODEL:\n([\s\S]*?)\n  [A-Z_]+:/);
   assert(match, 'TOKEN_PASS_MODEL schema missing from module YAML');
   const block = match[1];
@@ -563,6 +570,7 @@ await expect('module YAML exposes a TOKEN_PASS_MODEL picker with 9 models (DeepS
   }
   assert(!yamlSource.includes('VERCEL_SCOPE'), 'VERCEL_SCOPE should be removed from module YAML');
   assert(!yamlSource.includes('Vercel 范围'), 'scope env schema should be removed from module YAML');
+  assert(!/闲时|峰时|峰谷|peak|off-peak/i.test(yamlSource), 'module YAML should not expose peak/off-peak wording');
   assert(!yamlSource.includes('直接打开对应 AI Gateway'), 'tap-to-open copy should be removed from module YAML');
   assert(yamlSource.includes('点按小组件刷新数据'), 'module description should mention tap-to-refresh');
 });
@@ -596,8 +604,8 @@ await expect('model footnote leaves a clear gap below the amounts', async () => 
     createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, plusBody()) })
   );
   assert(
-    footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash（闲时） 等值折算') === 6,
-    `Plus medium model footnote gap should be 6, got ${footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash（闲时） 等值折算')}`
+    footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash 等值折算') === 6,
+    `Plus medium model footnote gap should be 6, got ${footnoteGap(plusMedium, '按 DeepSeek V4.1 Flash 等值折算')}`
   );
   const plusSmall = await widget(
     createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, plusBody()) })
@@ -612,23 +620,23 @@ await expect('Token Pass + GLM 5.3: every home amount converts to equivalent USD
   const mediumDsl = await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
   validate(mediumDsl, 'root', 'systemMedium');
   const medium = collectText(mediumDsl);
-  assertIncludes(medium, ['25%', '$5.00 / $20.00', '$15.00 剩余', '$25.00 / $100.00', '$75.00 剩余', '按 GLM 5.3 等值折算'], 'GLM medium');
+  assertIncludes(medium, ['25.0%', '$5.00 / $20.00', '$15.00 剩余', '$25.00 / $100.00', '$75.00 剩余', '按 GLM 5.3 等值折算'], 'GLM medium');
   assertExcludes(medium, ['$0.25 / $1.00', '$1.25 / $5.00', '$3.75 剩余'], 'GLM medium');
   assert(!medium.some((t) => t.includes('38.57')), 'balance should stay hidden');
 
   const smallDsl = await widget(createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, passBody()) }));
   validate(smallDsl, 'root', 'systemSmall');
   const small = collectText(smallDsl);
-  assertIncludes(small, ['25%', '$5.00/$20.00', '$25.00/$100.00', '按 GLM 5.3 折算'], 'GLM small');
+  assertIncludes(small, ['25.0%', '$5.00/$20.00', '$25.00/$100.00', '按 GLM 5.3 折算'], 'GLM small');
   assert(!small.includes('$15.00 剩余'), 'small should not include right-side amounts');
   assertNoSubstring(small, ' 剩余 / ', 'GLM small');
 });
 
 await expect('small card uses short model names and tight-scale hints so long text fits', async () => {
   const cases = [
-    ['DeepSeek V4.1 Flash 1214', 'DeepSeek 1214 闲时', '$12.50/$50.00'],
-    ['DeepSeek V4.1 Flash 1214（峰时）', 'DeepSeek 1214 峰时', '$25.00/$100.00'],
-    ['DeepSeek V4.1 Flash 1017', 'DeepSeek 1017 闲时', '$12.50/$50.00'],
+    ['DeepSeek V4.1 Flash 1214', 'DeepSeek 1214', '$12.50/$50.00'],
+    ['DeepSeek V4.1 Flash 1017', 'DeepSeek 1017', '$12.50/$50.00'],
+    ['DeepSeek V4.1 Flash', 'DeepSeek', '$12.50/$50.00'],
     ['Amazon Ergo 1.0', 'Ergo 1.0', '$6.25/$25.00'],
   ];
   for (const [modelName, shortName, amount] of cases) {
@@ -651,24 +659,34 @@ await expect('Token Pass Plus: auto-detected with or without window and uses the
   const glm = collectText(
     await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, plusBody()) }))
   );
-  assertIncludes(glm, ['PLUS', '37%', '$75.00 / $200.00', '$125.00 剩余', 'Token Pass Plus 不含 5 小时限制', '按 GLM 5.3 等值折算'], 'Plus GLM');
+  assertIncludes(glm, ['PLUS', '37.5%', '$75.00 / $200.00', '$125.00 剩余', 'Token Pass Plus 不含 5 小时限制', '按 GLM 5.3 等值折算'], 'Plus GLM');
   assert(glm.filter((t) => t === '已用').length === 1, 'Plus GLM should render exactly one usage row');
   assert(!glm.includes('5 小时'), 'Plus GLM should have no 5h row');
 
   const deepseek = collectText(
     await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, plusBody()) }))
   );
-  assertIncludes(deepseek, ['37%', '$37.50 / $100.00', '$62.50 剩余', '按 DeepSeek V4.1 Flash（闲时） 等值折算'], 'Plus DeepSeek');
+  assertIncludes(deepseek, ['37.5%', '$37.50 / $100.00', '$62.50 剩余', '按 DeepSeek V4.1 Flash 等值折算'], 'Plus DeepSeek');
 
-  const deepseekPeak = collectText(
-    await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash（峰时）'), response: response(200, plusBody()) }))
-  );
-  assertIncludes(deepseekPeak, ['37%', '$75.00 / $200.00', '$125.00 剩余', '按 DeepSeek V4.1 Flash（峰时） 等值折算'], 'Plus DeepSeek peak');
+  // Existing configs saved with the old tier-suffixed DeepSeek names still map
+  // to the single fixed DeepSeek allowance.
+  for (const legacyName of ['DeepSeek V4.1 Flash（闲时）', 'DeepSeek V4.1 Flash（峰时）']) {
+    const legacyAlias = collectText(
+      await widget(createCtx({ env: modelEnv(legacyName), response: response(200, plusBody()) }))
+    );
+    assertIncludes(
+      legacyAlias,
+      ['37.5%', '$37.50 / $100.00', '$62.50 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
+      `Plus DeepSeek alias ${legacyName}`
+    );
+    assertNoSubstring(legacyAlias, '闲时', `Plus DeepSeek alias ${legacyName}`);
+    assertNoSubstring(legacyAlias, '峰时', `Plus DeepSeek alias ${legacyName}`);
+  }
 
   const glm54 = collectText(
     await widget(createCtx({ env: modelEnv('GLM 5.4'), response: response(200, plusBody()) }))
   );
-  assertIncludes(glm54, ['37%', '$56.25 / $150.00', '$93.75 剩余', '按 GLM 5.4 等值折算'], 'Plus GLM 5.4');
+  assertIncludes(glm54, ['37.5%', '$56.25 / $150.00', '$93.75 剩余', '按 GLM 5.4 等值折算'], 'Plus GLM 5.4');
 
   // First-period Plus can be prorated below $15; a null window still identifies Plus.
   const proratedPlus = passBody({
@@ -679,11 +697,11 @@ await expect('Token Pass Plus: auto-detected with or without window and uses the
   );
   validate(proratedDsl, 'root', 'systemMedium');
   const prorated = collectText(proratedDsl);
-  assertIncludes(prorated, ['PLUS', '33%', '$10.00 / $30.00', '$20.00 剩余', 'Token Pass Plus 不含 5 小时限制', '按 DeepSeek V4.1 Flash（闲时） 等值折算'], 'prorated Plus');
+  assertIncludes(prorated, ['PLUS', '33.3%', '$10.00 / $30.00', '$20.00 剩余', 'Token Pass Plus 不含 5 小时限制', '按 DeepSeek V4.1 Flash 等值折算'], 'prorated Plus');
   assert(!prorated.includes('5 小时'), 'prorated Plus must not render a 5h row');
 });
 
-await expect('tiny usage keeps sub-1% decimals instead of rounding to 0% (reported JSON)', async () => {
+await expect('tiny usage keeps visible decimals instead of collapsing to 0% (reported JSON)', async () => {
   const body = passBody({
     pass: {
       granted: '5',
@@ -698,7 +716,7 @@ await expect('tiny usage keeps sub-1% decimals instead of rounding to 0% (report
   });
 
   const raw = collectText(await widget(createCtx({ response: response(200, body) })));
-  assertIncludes(raw, ['0.55%', '0.11%', '$0.01 / $1.00', '$0.99 剩余', '$0.01 / $5.00', '$4.99 剩余'], 'tiny usage raw');
+  assertIncludes(raw, ['0.5%', '0.1%', '$0.01 / $1.00', '$0.99 剩余', '$0.01 / $5.00', '$4.99 剩余'], 'tiny usage raw');
   assertNoSubstring(raw, '已用 0%', 'tiny raw usage');
 
   const medium = collectText(
@@ -706,7 +724,7 @@ await expect('tiny usage keeps sub-1% decimals instead of rounding to 0% (report
   );
   assertIncludes(
     medium,
-    ['0.55%', '0.11%', '$0.06 / $10.00', '$9.94 剩余', '$0.06 / $50.00', '$49.94 剩余', '按 DeepSeek V4.1 Flash（闲时） 等值折算'],
+    ['0.5%', '0.1%', '$0.06 / $10.00', '$9.94 剩余', '$0.06 / $50.00', '$49.94 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
     'tiny usage DeepSeek'
   );
   assertNoSubstring(medium, '已用 0%', 'tiny converted usage');
@@ -724,7 +742,7 @@ await expect('official monthly ledger uses granted - remaining; window-bound ano
   const raw = collectText(rawDsl);
   assertIncludes(
     raw,
-    ['0.55%', '11%', '$0.01 / $1.00', '$0.99 剩余', '$0.60 / $5.00', '$4.40 剩余'],
+    ['0.5%', '11.9%', '$0.01 / $1.00', '$0.99 剩余', '$0.60 / $5.00', '$4.40 剩余'],
     'reported mixed usage raw'
   );
   assertExcludes(raw, ['0.11%', '$0.01 / $5.00', '$4.99 剩余'], 'reported mixed usage raw');
@@ -737,7 +755,7 @@ await expect('official monthly ledger uses granted - remaining; window-bound ano
   const deepseek = collectText(deepseekDsl);
   assertIncludes(
     deepseek,
-    ['0.55%', '11%', '$0.06 / $10.00', '$9.94 剩余', '$5.99 / $50.00', '$44.01 剩余', '按 DeepSeek V4.1 Flash（闲时） 等值折算'],
+    ['0.5%', '11.9%', '$0.06 / $10.00', '$9.94 剩余', '$5.99 / $50.00', '$44.01 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
     'reported mixed usage DeepSeek'
   );
   assertExcludes(deepseek, ['$0.01 / $10.00', '$0.06 / $50.00', '$49.94 剩余'], 'reported mixed usage DeepSeek');
@@ -747,7 +765,7 @@ await expect('official monthly ledger uses granted - remaining; window-bound ano
   );
   validate(smallDsl, 'root(reported/small)', 'systemSmall');
   const small = collectText(smallDsl);
-  assertIncludes(small, ['0.55%', '11%', '$0.11/$20.00', '$11.98/$100.00', '按 GLM 5.3 折算'], 'reported mixed usage small GLM');
+  assertIncludes(small, ['0.5%', '11.9%', '$0.11/$20.00', '$11.98/$100.00', '按 GLM 5.3 折算'], 'reported mixed usage small GLM');
 
   const inline = collectText(
     await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.reportedMixedUsage) }))
@@ -763,7 +781,7 @@ await expect('monthly uses granted - remaining even when total_used is larger (n
     ['total_used > granted', passBody({ top: { total_used: '9.99' } })],
   ]) {
     const texts = collectText(await widget(createCtx({ response: response(200, body) })));
-    assertIncludes(texts, ['25%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], name);
+    assertIncludes(texts, ['25.0%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], name);
   }
 
   // A window-heavy but still normal remaining must stay on granted - remaining.
@@ -772,7 +790,7 @@ await expect('monthly uses granted - remaining even when total_used is larger (n
     pass: { remaining: '3.75', window: windowFixture({ limit: '1', used: '0.40' }) },
   });
   const texts = collectText(await widget(createCtx({ response: response(200, windowHeavy) })));
-  assertIncludes(texts, ['25%', '$1.25 / $5.00', '$3.75 剩余'], 'window usage differs from monthly spend');
+  assertIncludes(texts, ['25.0%', '$1.25 / $5.00', '$3.75 剩余'], 'window usage differs from monthly spend');
 });
 
 await expect('window-bound anomaly with total_used reaching granted hides 5h row and reports 100% / 已用尽', async () => {
@@ -807,7 +825,7 @@ await expect('invalid total_used never breaks granted - remaining (missing, inva
   ];
   for (const [name, body] of cases) {
     const texts = collectText(await widget(createCtx({ response: response(200, body) })));
-    assertIncludes(texts, ['25%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], `fallback ${name}`);
+    assertIncludes(texts, ['25.0%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], `fallback ${name}`);
     assert(!texts.some((t) => t.includes('NaN')), `fallback ${name}: should not produce NaN`);
   }
 
@@ -815,7 +833,7 @@ await expect('invalid total_used never breaks granted - remaining (missing, inva
   const lagging = collectText(
     await widget(createCtx({ response: response(200, passBody({ top: { total_used: '0.10' } })) }))
   );
-  assertIncludes(lagging, ['25%', '$1.25 / $5.00', '$3.75 剩余'], 'lagging total_used');
+  assertIncludes(lagging, ['25.0%', '$1.25 / $5.00', '$3.75 剩余'], 'lagging total_used');
 
   // Even a window-bound remaining stays on remaining when total_used is unusable.
   const anomalyWithoutTotal = passBody({
@@ -823,10 +841,10 @@ await expect('invalid total_used never breaks granted - remaining (missing, inva
     pass: { remaining: '4.75', window: windowFixture({ limit: '1', used: '0.25' }) },
   });
   const fallback = collectText(await widget(createCtx({ response: response(200, anomalyWithoutTotal) })));
-  assertIncludes(fallback, ['5%', '$0.25 / $5.00', '$4.75 剩余', '5 小时'], 'window-bound fallback without total');
+  assertIncludes(fallback, ['5.0%', '$0.25 / $5.00', '$4.75 剩余', '5 小时'], 'window-bound fallback without total');
 });
 
-await expect('positive usage below 0.01% shows <0.01% in home and circular cards', async () => {
+await expect('tiny positive usage shows <0.1% on home and <0.01% on lock screen', async () => {
   const body = passBody({
     pass: {
       granted: '5',
@@ -835,7 +853,7 @@ await expect('positive usage below 0.01% shows <0.01% in home and circular cards
     },
   });
   const medium = collectText(await widget(createCtx({ response: response(200, body) })));
-  assert(medium.filter((t) => t === '<0.01%').length === 2, `expected two <0.01% labels: ${medium.join(' | ')}`);
+  assert(medium.filter((t) => t === '<0.1%').length === 2, `expected two <0.1% labels: ${medium.join(' | ')}`);
   assertNoSubstring(medium, '已用 0%', 'tiny positive percent');
   const circular = collectText(
     await widget(createCtx({ family: 'accessoryCircular', response: response(200, body) }))
@@ -854,7 +872,7 @@ await expect('Token Pass prorated allowance keeps Token Pass multiplier', async 
   const dsl = await widget(createCtx({ env: modelEnv('GLM 5.3'), response: response(200, proratedPass) }));
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '每月', '20%', '$2.00 / $10.00', '$8.00 剩余', '$10.00 / $50.00', '$40.00 剩余', '按 GLM 5.3 等值折算'], 'prorated Token Pass');
+  assertIncludes(texts, ['5 小时', '每月', '20.0%', '$2.00 / $10.00', '$8.00 剩余', '$10.00 / $50.00', '$40.00 剩余', '按 GLM 5.3 等值折算'], 'prorated Token Pass');
   assert(!texts.includes('PLUS'), 'prorated Token Pass must not be labeled PLUS');
 });
 
@@ -865,12 +883,9 @@ await expect('every picker model converts to its documented full-month equivalen
     'GLM 5.3 Flash': 25,
     'Kimi K3': 25,
     'Kimi K3.1 Pro': 25,
-    'DeepSeek V4.1 Flash（闲时）': 50,
-    'DeepSeek V4.1 Flash（峰时）': 100,
-    'DeepSeek V4.1 Flash 1017（闲时）': 50,
-    'DeepSeek V4.1 Flash 1017（峰时）': 100,
-    'DeepSeek V4.1 Flash 1214（闲时）': 50,
-    'DeepSeek V4.1 Flash 1214（峰时）': 100,
+    'DeepSeek V4.1 Flash': 50,
+    'DeepSeek V4.1 Flash 1017': 50,
+    'DeepSeek V4.1 Flash 1214': 50,
     'Amazon Ergo 1.0': 25,
   };
   for (const name of modelOptions) {
@@ -896,22 +911,37 @@ await expect('model IDs, casing and whitespace resolve to the canonical model', 
   const byId = collectText(
     await widget(createCtx({ env: modelEnv('deepseek/deepseek-v4.1-flash-1214'), response: response(200, passBody()) }))
   );
-  assertIncludes(byId, ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash 1214（闲时） 等值折算'], 'by id');
+  assertIncludes(byId, ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash 1214 等值折算'], 'by id');
 
   const byShortId = collectText(
     await widget(createCtx({ env: modelEnv('  deepseek-v4.1-flash  '), response: response(200, passBody()) }))
   );
-  assertIncludes(byShortId, ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash（闲时） 等值折算'], 'by short id');
+  assertIncludes(byShortId, ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash 等值折算'], 'by short id');
 
   const byCase = collectText(
     await widget(createCtx({ env: modelEnv('  glm 5.3  '), response: response(200, passBody()) }))
   );
   assertIncludes(byCase, ['$25.00 / $100.00', '$75.00 剩余', '按 GLM 5.3 等值折算'], 'by case');
 
-  const peakByName = collectText(
-    await widget(createCtx({ env: modelEnv('DeepSeek V4.1 Flash（峰时）'), response: response(200, passBody()) }))
+  for (const legacyName of ['DeepSeek V4.1 Flash（闲时）', 'DeepSeek V4.1 Flash（峰时）']) {
+    const legacyAlias = collectText(
+      await widget(createCtx({ env: modelEnv(legacyName), response: response(200, passBody()) }))
+    );
+    assertIncludes(
+      legacyAlias,
+      ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
+      `legacy alias ${legacyName}`
+    );
+    assertNoSubstring(legacyAlias, '闲时', `legacy alias ${legacyName}`);
+    assertNoSubstring(legacyAlias, '峰时', `legacy alias ${legacyName}`);
+  }
+
+  const legacy1017 = collectText(
+    await widget(
+      createCtx({ env: modelEnv('DeepSeek V4.1 Flash 1017（闲时）'), response: response(200, passBody()) })
+    )
   );
-  assertIncludes(peakByName, ['$25.00 / $100.00', '$75.00 剩余', '按 DeepSeek V4.1 Flash（峰时） 等值折算'], 'peak by name');
+  assertIncludes(legacy1017, ['$12.50 / $50.00', '$37.50 剩余', '按 DeepSeek V4.1 Flash 1017 等值折算'], 'legacy 1017 alias');
 
   const glm54 = collectText(
     await widget(createCtx({ env: modelEnv('GLM 5.4'), response: response(200, passBody()) }))
@@ -943,7 +973,7 @@ await expect('legacy amount-only responses convert in home and lock screen widge
   const circular = collectText(
     await widget(createCtx({ family: 'accessoryCircular', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
   );
-  assertIncludes(circular, ['Token Pass', '31%', '5 小时'], 'legacy circular uses peak percent');
+  assertIncludes(circular, ['Token Pass', '31%', '5 小时'], 'legacy circular uses highest tier percent');
 
   const rect = collectText(
     await widget(createCtx({ family: 'accessoryRectangular', env: modelEnv('Kimi K3'), response: response(200, fixtures.legacy) }))
@@ -1078,7 +1108,7 @@ await expect('invalid token_pass fields never produce NaN', async () => {
   const dsl = await widget(createCtx({ response: response(200, body) }));
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['5 小时', '50%', '重置时间未知'], 'invalid fields');
+  assertIncludes(texts, ['5 小时', '50.0%', '重置时间未知'], 'invalid fields');
 });
 
 /* ------------------------------------------------------------------ */
@@ -1227,7 +1257,7 @@ await expect('network failure with cache: stale cached values + 缓存 label', a
   );
   validate(dsl, 'root', 'systemMedium');
   const texts = collectText(dsl);
-  assertIncludes(texts, ['缓存', '5 小时', '53%', '26%'], 'stale network');
+  assertIncludes(texts, ['缓存', '5 小时', '53.0%', '26.0%'], 'stale network');
   assert(collectImages(dsl).includes('sf-symbol:exclamationmark.triangle.fill'), 'stale marker should use warning icon');
 });
 
@@ -1244,7 +1274,7 @@ await expect('500 and bad_shape fall back to cache; fresh success overwrites cac
     const dsl = await widget(ctx);
     validate(dsl, 'root', 'systemMedium');
     const texts = collectText(dsl);
-    assertIncludes(texts, ['缓存', '25%'], 'cache fallback');
+    assertIncludes(texts, ['缓存', '25.0%'], 'cache fallback');
   }
 });
 
@@ -1292,7 +1322,7 @@ await expect('broken storage never breaks the widget', async () => {
   };
   const dsl = await widget(ctx);
   validate(dsl, 'root', 'systemMedium');
-  assertIncludes(collectText(dsl), ['25%'], 'broken storage');
+  assertIncludes(collectText(dsl), ['25.0%'], 'broken storage');
 
   const offline = createCtx({
     response: () => {
@@ -1312,7 +1342,7 @@ await expect('ctx.storage missing entirely still renders', async () => {
   delete ctx.storage;
   const dsl = await widget(ctx);
   validate(dsl, 'root', 'systemMedium');
-  assertIncludes(collectText(dsl), ['25%'], 'no storage');
+  assertIncludes(collectText(dsl), ['25.0%'], 'no storage');
 });
 
 /* ------------------------------------------------------------------ */

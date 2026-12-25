@@ -23,11 +23,11 @@
 - 模块在 Egern 的模块列表中显示 Vercel 图标（`vercel-icon.png`）
 - 中号显示每档的重置倒计时；小号在金额下方显示紧凑倒计时与紧凑金额（如 `$1.25/$5.00`）
 - **文字自适应布局**：所有文字节点都带 `minScale`，单行文字空间不足时自动缩小而不是被截断；小号使用短模型名与紧凑金额，长模型名（如 DeepSeek 1214）也能完整显示
-- **模型等值折算**（`TOKEN_PASS_MODEL` 下拉框）：覆盖 Vercel 官方 9 个热门模型（GLM 5.3、GLM 5.4、GLM 5.3 Flash、Kimi K3、Kimi K3.1 Pro、Amazon Ergo 1.0、DeepSeek V4.1 Flash 三个版本；DeepSeek 提供闲时 / 峰时两种查看口径，共 12 个模型选项）；选中后卡片上的金额全部替换为该模型的等值美元，百分比、进度条和倒计时保持不变；选「不折算」或不设置时显示原始额度
+- **模型等值折算**（`TOKEN_PASS_MODEL` 下拉框）：覆盖 Vercel 官方 9 个热门模型（GLM 5.3、GLM 5.4、GLM 5.3 Flash、Kimi K3、Kimi K3.1 Pro、Amazon Ergo 1.0、DeepSeek V4.1 Flash 三个版本，共 9 个固定模型选项）；选中后卡片上的金额全部替换为该模型的等值美元，百分比、进度条和倒计时保持不变；选「不折算」或不设置时显示原始额度
 - **Token Pass / Token Pass Plus** 自动识别：只有每月额度、没有 5 小时窗口的版本显示为 Plus，并按 Plus 的额度自动折算，包括首月按天折算后低于 `$15` 的情况；Plus 不显示 5 小时行
 - **没有生效中的 Token Pass** 时，卡片改为显示 **AI Gateway 余额**（余额为 `$0.00` 也照常显示）；有 Pass 时不显示余额
 - 月度额度用尽时自动隐藏没有意义的 5 小时行
-- **百分比精度**：≥1% 按整数截断，与控制台一致（如 `11.98%` 显示 `11%`，`37.5%` 显示 `37%`）；小于 1% 时保留两位小数（如 `0.55%`、`0.11%`）；大于 0 且小于 0.01% 显示 `<0.01%`，不会四舍五入成 `0%`；锁屏圆形同样处理
+- **百分比精度**：主屏幕保留一位小数并向下截断（如 `11.98%` 显示 `11.9%`，`37.5%` 显示 `37.5%`，`99.99%` 显示 `99.9%`）；大于 0 且小于 0.1% 显示 `<0.1%`。锁屏保持整数截断（如 `37.5%` 显示 `37%`），小于 1% 时保留两位小数（如 `0.55%`、`0.11%`），大于 0 且小于 0.01% 显示 `<0.01%`，不会四舍五入成 `0%`；锁屏圆形同样处理
 - 5 小时窗口尚未开始（`used` 为 `0` 且没有开始 / 重置时间）时显示 `0%` 和「空闲」
 - 请求失败时回退到最近一次成功数据，并标注「缓存」（最多 7 天）
 - 缺 Key、Key 无效、Key 类型不对、接口变化、限流、网络失败都有对应提示
@@ -72,18 +72,13 @@ Token Pass 和 Token Pass Plus 都是**每团队一个共享的每月额度**，
 | GLM 5.3 Flash | `$25` | `$50` |
 | Kimi K3、Kimi K3.1 Pro | `$25` | `$50` |
 | Amazon Ergo 1.0 | `$25` | `$50` |
-| DeepSeek V4.1 Flash（含 1017 / 1214，闲时） | `$50` | `$100` |
-| DeepSeek V4.1 Flash（峰时等价对比） | `$100` | `$200` |
+| DeepSeek V4.1 Flash（含 1017 / 1214） | `$50` | `$100` |
 
-DeepSeek 的峰谷要注意：Vercel Token Pass 对 DeepSeek 全天按 DeepSeek 的**闲时标价**计费，不叠加峰时 2 倍价；直接连 DeepSeek API 时，工作日 `01:00–04:00` 和 `06:00–10:00 UTC`（不含中国法定节假日）为峰时，价格翻倍。因此：
+DeepSeek 的折算按 Token Pass 固定等值额度计算：Token Pass 等值 `$50`、Plus 等值 `$100`，不区分任何时段；下拉框也不提供其他 DeepSeek 换算口径。
 
-- 下拉框里的 **DeepSeek V4.1 Flash …（闲时）** 是 Token Pass 实际计费口径：Token Pass 等值 `$50`、Plus 等值 `$100`
-- 下拉框里的 **DeepSeek V4.1 Flash …（峰时）** 是按直连 DeepSeek 峰时 2 倍标价做的等价对比：Token Pass 等值 `$100`、Plus 等值 `$200`
-- 旧配置里不带「闲时 / 峰时」的 DeepSeek 模型名兼容映射到**闲时**
+消耗速度可以用倍率理解：GLM 5.3 在 Token Pass 上是 20 倍（`$1` 标价消耗 `$5 × 1/100 = $0.05` 共享额度），DeepSeek 是 10 倍（`$1` 标价消耗 `$0.10`），GLM 5.4 是 15 倍（`$1` 标价消耗 `$0.0667`），Kimi / Ergo / GLM 5.3 Flash 是 5 倍（`$1` 标价消耗 `$0.20`）；Plus 的倍率是 Token Pass 的一半。
 
-消耗速度可以用倍率理解：GLM 5.3 在 Token Pass 上是 20 倍（`$1` 标价消耗 `$5 × 1/100 = $0.05` 共享额度），DeepSeek 闲时是 10 倍（`$1` 标价消耗 `$0.10`），GLM 5.4 是 15 倍（`$1` 标价消耗 `$0.0667`），Kimi / Ergo / GLM 5.3 Flash 是 5 倍（`$1` 标价消耗 `$0.20`）；Plus 的倍率是 Token Pass 的一半。
-
-例如 Token Pass 已用 `$1.25`、剩余 `$3.75`（占满月 `$5` 的 75%）：选 GLM 5.3 时显示 `$25.00 / $100.00` 和 `$75.00 剩余`；选 GLM 5.4 时显示 `$18.75 / $75.00` 和 `$56.25 剩余`；选 DeepSeek V4.1 Flash（闲时）时显示 `$12.50 / $50.00` 和 `$37.50 剩余`。5 小时窗口同样按所选模型折算。Plus 的满月等值额度是 Token Pass 的两倍，但它每月付 `$20`，所以同样百分比下换算倍数只有 Token Pass 的一半。
+例如 Token Pass 已用 `$1.25`、剩余 `$3.75`（占满月 `$5` 的 75%）：选 GLM 5.3 时显示 `$25.00 / $100.00` 和 `$75.00 剩余`；选 GLM 5.4 时显示 `$18.75 / $75.00` 和 `$56.25 剩余`；选 DeepSeek V4.1 Flash 时显示 `$12.50 / $50.00` 和 `$37.50 剩余`。5 小时窗口同样按所选模型折算。Plus 的满月等值额度是 Token Pass 的两倍，但它每月付 `$20`，所以同样百分比下换算倍数只有 Token Pass 的一半。
 
 Key 只放在 Egern 的 Env 中，**不要**写进脚本文件，也不要把带 Key 的截图或配置发到公开仓库。
 
@@ -133,7 +128,7 @@ modules:
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `VERCEL_AI_GATEWAY_API_KEY` | 是 | — | 标准 Vercel AI Gateway API Key |
-| `TOKEN_PASS_MODEL` | 否 | `不折算` | 等值折算模型；模块会渲染成下拉选择框，可选「不折算」或 9 个官方热门模型（DeepSeek 分闲时 / 峰时两种口径，共 12 个模型选项） |
+| `TOKEN_PASS_MODEL` | 否 | `不折算` | 等值折算模型；模块会渲染成下拉选择框，可选「不折算」或 9 个官方热门模型（每个模型一个固定等值选项，共 9 个） |
 | `REFRESH_MINUTES` | 否 | `15` | 刷新间隔，范围 15–240 分钟 |
 | `VERCEL_CREDITS_URL` | 否 | 自动 | 额度接口地址，仅在接口变化时覆盖 |
 
@@ -152,7 +147,7 @@ VERCEL_AI_GATEWAY_API_KEY = 你的 Key
 ```yaml
 env:
   VERCEL_AI_GATEWAY_API_KEY: "你的 Key"
-  TOKEN_PASS_MODEL: "DeepSeek V4.1 Flash（闲时）"
+  TOKEN_PASS_MODEL: "DeepSeek V4.1 Flash"
 ```
 
 如果你的 Egern 版本没有显示下拉框，手动添加 `TOKEN_PASS_MODEL`，值填下面列表里的模型全名或 ID；留空、填 `不折算` 或填了无法识别的值都会回到原始额度显示。
@@ -206,13 +201,13 @@ env:
 所选模型等值美元 = 原始美元 × 满月等值额度 ÷ 满月价格
 ```
 
-- Token Pass：满月价格 `$5`，例如 GLM 5.3 的满月等值额度为 `$100`，换算倍率是 20 倍；GLM 5.4 为 `$75`（15 倍）；DeepSeek 闲时为 `$50`（10 倍）、峰时对比为 `$100`（20 倍）
-- Token Pass Plus：满月价格 `$20`，满月等值额度是 Token Pass 的两倍（GLM 5.3 为 `$200`，GLM 5.4 为 `$150`，DeepSeek 闲时为 `$100`、峰时对比为 `$200`），换算倍率是 Token Pass 的一半
+- Token Pass：满月价格 `$5`，例如 GLM 5.3 的满月等值额度为 `$100`，换算倍率是 20 倍；GLM 5.4 为 `$75`（15 倍）；DeepSeek 为 `$50`（10 倍）
+- Token Pass Plus：满月价格 `$20`，满月等值额度是 Token Pass 的两倍（GLM 5.3 为 `$200`，GLM 5.4 为 `$150`，DeepSeek 为 `$100`），换算倍率是 Token Pass 的一半
 - 5 小时窗口金额、每月已用 / 剩余 / 授予金额、旧格式的剩余金额都会一起折算
 - 没有生效中的 Token Pass 时显示的 AI Gateway 余额不会折算
-- 中号底部显示完整模型名（`按 DeepSeek V4.1 Flash 1214（闲时） 等值折算`）；小号底部使用短模型名（`按 DeepSeek 1214 闲时 折算`），并配合 `minScale` 保证单行完整显示
+- 中号底部显示完整模型名（`按 DeepSeek V4.1 Flash 1214 等值折算`）；小号底部使用短模型名（`按 DeepSeek 1214 折算`），并配合 `minScale` 保证单行完整显示
 
-下拉选项（官方 9 个模型 ID；DeepSeek 三个版本各提供闲时 / 峰时，共 12 个模型选项，另加默认的「不折算」）：
+下拉选项（官方 9 个模型 ID，共 9 个固定模型选项，另加默认的「不折算」）：
 
 | 显示名称 | 模型 ID | Token Pass 满月等值 | Plus 满月等值 |
 | --- | --- | --- | --- |
@@ -221,15 +216,12 @@ env:
 | GLM 5.3 Flash | `zai/glm-5.3-flash` | `$25` | `$50` |
 | Kimi K3 | `moonshotai/kimi-k3` | `$25` | `$50` |
 | Kimi K3.1 Pro | `moonshotai/kimi-k3.1-pro` | `$25` | `$50` |
-| DeepSeek V4.1 Flash（闲时） | `deepseek/deepseek-v4.1-flash` | `$50` | `$100` |
-| DeepSeek V4.1 Flash（峰时） | `deepseek/deepseek-v4.1-flash` | `$100` | `$200` |
-| DeepSeek V4.1 Flash 1017（闲时） | `deepseek/deepseek-v4.1-flash-1017` | `$50` | `$100` |
-| DeepSeek V4.1 Flash 1017（峰时） | `deepseek/deepseek-v4.1-flash-1017` | `$100` | `$200` |
-| DeepSeek V4.1 Flash 1214（闲时） | `deepseek/deepseek-v4.1-flash-1214` | `$50` | `$100` |
-| DeepSeek V4.1 Flash 1214（峰时） | `deepseek/deepseek-v4.1-flash-1214` | `$100` | `$200` |
+| DeepSeek V4.1 Flash | `deepseek/deepseek-v4.1-flash` | `$50` | `$100` |
+| DeepSeek V4.1 Flash 1017 | `deepseek/deepseek-v4.1-flash-1017` | `$50` | `$100` |
+| DeepSeek V4.1 Flash 1214 | `deepseek/deepseek-v4.1-flash-1214` | `$50` | `$100` |
 | Amazon Ergo 1.0 | `amazon/ergo-1.0` | `$25` | `$50` |
 
-> 不带「闲时 / 峰时」后缀的旧 DeepSeek 名称（如 `DeepSeek V4.1 Flash`）及模型 ID 仍映射到闲时口径。Vercel 可能在新账单周期调整热门模型与倍率，以官方文档和你控制台显示为准。
+> 旧配置中带旧版后缀的 DeepSeek 名称会自动兼容映射到上表对应的固定模型；模型 ID 直接匹配。Vercel 可能在新账单周期调整热门模型与倍率，以官方文档和你控制台显示为准。
 
 ### `REFRESH_MINUTES`
 
@@ -285,9 +277,9 @@ Accept: application/json
 - **每月已用（正常口径）** = `(token_pass.granted - token_pass.remaining) / token_pass.granted`，结果限制在 `0–100%`。官方文档把 `token_pass.remaining` 定义为当月剩余 Token Pass 额度；Vercel 控制台、Vercel Labs `fx` 以及其他 Token Pass 客户端都用这组 `granted / remaining` 账本计算月度百分比
 - **`total_used` 的定位**：官方文档把它定义为「累计至今已用额度（Total credits used to date）」，不是当月 Token Pass 已用额度，正常响应不会拿它当每月分母；`total_used` 缺失、为负、非法或小于当月已用金额时也不影响上面的 `granted - remaining` 结果
 - **实测异常兜底**：有些线上响应会把 `remaining` 报成「只扣掉当前 5 小时窗口消耗」的值，即 `granted - remaining` 恰好等于 `window.used`，而同时 `total_used` 已经大于这个数并与控制台月度百分比吻合。只有当脚本确认出现这一精确矛盾（`window.used > 0`、`|granted - remaining - window.used| <= 1e-6 × max(1, window.used)`，且合法 `total_used` 严格大于 `granted - remaining`）时，才改用 `min(total_used, granted)` 作为每月已用金额；其余情况一律使用 `granted - remaining`。这条兜底只针对该可复现的接口不一致，不是常规公式
-  - 用户上报的样例：`granted = 5`、`remaining = 4.9944786536`、`window.used = 0.0055213464`、`total_used = 0.598971087`。`granted - remaining` 恰好等于 `window.used`，于是触发兜底：`0.598971087 / 5 = 11.979%`，卡片与控制台一样显示整数 `11%`（之前显示 `12%` / `12.2%` 是因为用了四舍五入以及 `total_used` 刷新时间差）；金额行显示 `$0.60 / $5.00`、`$4.40 剩余`；折算 DeepSeek 闲时后为 `$5.99 / $50.00`、`$44.01 剩余`
+  - 用户上报的样例：`granted = 5`、`remaining = 4.9944786536`、`window.used = 0.0055213464`、`total_used = 0.598971087`。`granted - remaining` 恰好等于 `window.used`，于是触发兜底：`0.598971087 / 5 = 11.979%`，主屏幕显示 `11.9%`（控制台按整数截断显示 `11%`）；5 小时窗口主屏幕显示 `0.5%`；金额行显示 `$0.60 / $5.00`、`$4.40 剩余`；折算 DeepSeek 后为 `$5.99 / $50.00`、`$44.01 剩余`
 - 金额与百分比使用同一份计算出的「每月已用」；正常情况下 `remaining <= 0`，或兜底时 `total_used` 达到 / 超过 `granted`，都视为月度已用尽（100% /「已用尽」，并隐藏 5 小时行）
-- **百分比显示**：≥1% 用 `Math.floor` 取整，与 Vercel 控制台一致（`11.979% -> 11%`、`37.5% -> 37%`、`99.99% -> 99%`），达到 100% 封顶为 `100%`；小于 1% 保留两位小数（`0.55%`、`0.11%`）；大于 0 且小于 0.01% 显示 `<0.01%`
+- **百分比显示**：主屏幕保留一位小数并向下截断（`11.979% -> 11.9%`、`37.5% -> 37.5%`、`99.99% -> 99.9%`），达到 100% 封顶为 `100%`；大于 0 且小于 0.1% 显示 `<0.1%`。锁屏保持整数截断（`37.5% -> 37%`、`99.99% -> 99%`）；小于 1% 时保留两位小数（`0.55%`、`0.11%`）；大于 0 且小于 0.01% 显示 `<0.01%`
 - 百分比是**已用**而不是剩余；超过 100% 按 100% 显示
 - 接口里的金额是字符串，脚本会严格校验后转成数字
 - `token_pass.window` 为 `null` 且 `granted > 0` 时识别为 **Token Pass Plus**；标准 Token Pass 始终返回窗口对象，因此这也适用于首月按天折算后 `granted` 低于 `$15` 的 Plus
@@ -332,8 +324,8 @@ Accept: application/json
 - 脚本顶部的 `COLOR` 是浅色 / 深色配色
 - `toneOf()` 是颜色阈值（`70` / `90` / `100`）
 - 档位名称在 `parseCredits()` 里（`5 小时` / `每月`）
-- 模型列表、短名称、别名和满月等值额度在脚本顶部的 `MODELS` 里；DeepSeek 每个模型 ID 有「闲时 / 峰时」两条，旧名称放在 `aliases` 中；修改或增删模型时，同步更新模块 YAML 的 `TOKEN_PASS_MODEL.options`
-- 每月已用口径在 `parseCredits()` 里：默认 `granted - remaining`，只有检测到窗口绑定异常且 `total_used` 更大时才兜底到 `total_used`；百分比格式在 `formatPercentValue()` / `formatCircularPercent()` 里，≥1% 用 `Math.floor` 截断
+- 模型列表、短名称、别名和满月等值额度在脚本顶部的 `MODELS` 里；9 个模型各有一条固定等值额度，旧版 DeepSeek 名称放在 `aliases` 中；修改或增删模型时，同步更新模块 YAML 的 `TOKEN_PASS_MODEL.options`
+- 每月已用口径在 `parseCredits()` 里：默认 `granted - remaining`，只有检测到窗口绑定异常且 `total_used` 更大时才兜底到 `total_used`；主屏幕百分比在 `formatPercentValue()` 里向下截断到一位小数，锁屏在 `formatCircularPercent()` 里取整（小于 1% 保留小数）
 - 版本识别也在 `parseCredits()` 里：有 5 小时窗口是 Token Pass，无窗口且有正数 `granted` 是 Token Pass Plus
 - 文案自适应：`text()` 默认写入 `minScale`（单行 `0.78`，多行 `0.9`），个别紧凑位置显式指定更小值；小号金额由 `amountLeft(..., true)` 走紧凑格式（`已用/总共`），中号右侧由 `amountRight()` 显示剩余金额或「已用尽」
 - 错误文案在 `ERROR_META`
@@ -363,17 +355,17 @@ node test/preview.mjs
 
 - 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`；每个文字节点都必须带合法的 `minScale`
 - 任何状态、任何尺寸下所有 DSL 节点都不能带 `url`，错误 / 无 Pass 文案提示「点按刷新数据」
-- 小号紧凑金额（`$1.25/$5.00`、`$25.00/$100.00`）与短模型名（`按 DeepSeek 1214 闲时 折算`）不会重复金额或截断
-- 5 小时与每月百分比、金额明细（左列已用/总共、右列剩余）、重置倒计时格式、空闲窗口、超限截断、整百分比截断与小额两位小数
+- 小号紧凑金额（`$1.25/$5.00`、`$25.00/$100.00`）与短模型名（`按 DeepSeek 1214 折算`）不会重复金额或截断
+- 主屏幕百分比向下截断到一位小数（`33.3%`、`25.0%`、`99.0%`），锁屏保持整数截断（`25%`、`33%`），低于阈值显示 `<0.1%` / `<0.01%`；金额明细（左列已用/总共、右列剩余）、重置倒计时格式、空闲窗口与超限截断
 - 月度已用默认按官方账本 `granted - remaining` 计算：`total_used` 更大但 `remaining` 不是窗口绑定值时仍以 `remaining` 为准；只有用户上报数据那种 `granted - remaining === window.used` 且 `total_used` 更大的矛盾响应才兜底到 `total_used`
-- 用户上报的 `total_used = 0.598971087`、`remaining = 4.9944786536`、`window.used = 0.0055213464` 数据在中号显示 5 小时 `0.55%`、每月 `11%`（折算 DeepSeek 闲时后为 `$5.99 / $50.00`）
+- 用户上报的 `total_used = 0.598971087`、`remaining = 4.9944786536`、`window.used = 0.0055213464` 数据在中号显示 5 小时 `0.5%`、每月 `11.9%`（折算 DeepSeek 后为 `$5.99 / $50.00`）
 - `total_used` 达到或超过 `granted` 的窗口绑定异常隐藏 5 小时并显示 `100%` /「已用尽」；`total_used` 缺失、非法、更小或响应正常时不改变 `granted - remaining`，不产生 `NaN`
-- 小额用量百分比不归零：用户上报的 `0.0055213464 / 5` 数据在仅有窗口消耗时显示 `0.55%` / `0.11%`（折算 DeepSeek 后金额为 `$0.06`），低于 `0.01%` 的正值显示 `<0.01%`
+- 小额用量百分比不归零：用户上报的 `0.0055213464 / 5` 数据在仅有窗口消耗时主屏幕显示 `0.5%` / `0.1%`、锁屏显示 `0.55%` / `0.11%`（折算 DeepSeek 后金额为 `$0.06`），主屏幕低于 `0.1%` 显示 `<0.1%`，锁屏低于 `0.01%` 显示 `<0.01%`
 - Token Pass / Token Pass Plus 自动识别（包括每月额度被按天折算后低于 `$15` 的 Plus）与 Plus 的额度倍率
-- 模型等值折算：Token Pass、Plus、按天折算、全部 12 个模型选项、GLM 5.4、DeepSeek 闲时 / 峰时、按名称 / ID / 短 ID / 旧别名匹配、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
+- 模型等值折算：Token Pass、Plus、按天折算、全部 9 个固定模型选项、GLM 5.4、DeepSeek 固定 `$50 / $100`、按名称 / ID / 短 ID 及旧版别名匹配、旧别名不再显示旧时段文案、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
 - 模型折算脚注与上方金额之间保留明显间距（中号 8、小号 10；Plus 等带附加说明时中号 6、小号 5）
 - 模块 YAML 的 `icon` 指向仓库托管的 Vercel 图标，且 PNG 文件有效
-- 模块 YAML 的 `env_schema` 下拉选项与脚本 12 个模型选项一致，并确认已移除 Vercel 范围配置
+- 模块 YAML 的 `env_schema` 下拉选项与脚本 9 个固定模型选项一致、不含时段文案，并确认已移除 Vercel 范围配置
 - 额度用尽（`remaining` 为 0 或负数，或窗口绑定异常下 `total_used >= granted`）隐藏 5 小时行
 - 无 Pass 时显示余额（含 `$0.00`、余额缺失、`token_pass` 缺失）
 - 旧格式（无 `granted`）、月度缺失警告、非法字段不产生 `NaN`

@@ -36,11 +36,10 @@ const MAX_REFRESH_MINUTES = 240;
 // model. Token Pass Plus ($20) covers twice as much. Keep this list in sync
 // with the TOKEN_PASS_MODEL picker options in the module YAML.
 //
-// Vercel bills ALL DeepSeek requests on Token Pass at DeepSeek's flat off-peak
-// list price 24/7 (equivalent: $50/month on Token Pass, $100 on Plus). Direct
-// DeepSeek API on-peak rates are 2x, so the `峰时` entries show the equivalent
-// list-price allowance when comparing against those on-peak rates ($100 on
-// Token Pass, $200 on Plus).
+// DeepSeek has one fixed allowance here: Vercel bills ALL DeepSeek requests on
+// Token Pass at DeepSeek's flat off-peak list price 24/7, which is equivalent
+// to $50/month on Token Pass and $100 on Plus. The old tier-suffixed names are
+// kept only as hidden aliases so existing module configs keep resolving.
 //
 // `short` is used in the narrow systemSmall card so the model footnote fits
 // cleanly without ellipsis.
@@ -50,12 +49,9 @@ const MODELS = [
   { id: 'zai/glm-5.3-flash', name: 'GLM 5.3 Flash', short: 'GLM 5.3 Flash', equivalent: 25 },
   { id: 'moonshotai/kimi-k3', name: 'Kimi K3', short: 'Kimi K3', equivalent: 25 },
   { id: 'moonshotai/kimi-k3.1-pro', name: 'Kimi K3.1 Pro', short: 'Kimi K3.1 Pro', equivalent: 25 },
-  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash（闲时）', short: 'DeepSeek 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash'] },
-  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash（峰时）', short: 'DeepSeek 峰时', equivalent: 100 },
-  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（闲时）', short: 'DeepSeek 1017 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1017'] },
-  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017（峰时）', short: 'DeepSeek 1017 峰时', equivalent: 100 },
-  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214（闲时）', short: 'DeepSeek 1214 闲时', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1214'] },
-  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214（峰时）', short: 'DeepSeek 1214 峰时', equivalent: 100 },
+  { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', short: 'DeepSeek', equivalent: 50, aliases: ['DeepSeek V4.1 Flash（闲时）', 'DeepSeek V4.1 Flash（峰时）'] },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017', short: 'DeepSeek 1017', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1017（闲时）', 'DeepSeek V4.1 Flash 1017（峰时）'] },
+  { id: 'deepseek/deepseek-v4.1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', short: 'DeepSeek 1214', equivalent: 50, aliases: ['DeepSeek V4.1 Flash 1214（闲时）', 'DeepSeek V4.1 Flash 1214（峰时）'] },
   { id: 'amazon/ergo-1.0', name: 'Amazon Ergo 1.0', short: 'Ergo 1.0', equivalent: 25 },
 ];
 
@@ -902,7 +898,7 @@ function renderAccessoryInline(snapshot, model) {
       values.push(
         tier.percent === null || tier.percent === undefined
           ? formatMoney(convertAmount(tier.remaining, usage, model))
-          : formatPercent(tier)
+          : formatLockPercent(tier)
       );
     }
     label = (isPlus(usage) ? 'Token Pass+ ' : 'Token Pass ') + values.join(' / ');
@@ -1018,7 +1014,7 @@ function renderAccessoryRectangular(snapshot, model) {
             1,
             'Menlo'
           )
-        : text(formatPercent(tier), 10, 'bold', toneColor(toneOf(tier)), 1, 'Menlo'),
+        : text(formatLockPercent(tier), 10, 'bold', toneColor(toneOf(tier)), 1, 'Menlo'),
       { type: 'spacer' },
       text(resetShortPhrase(tier), 9, 'regular', COLOR.muted, 1),
     ];
@@ -1355,24 +1351,34 @@ function formatPercent(tier) {
   return formatPercentValue(tier.percent);
 }
 
+// Home widgets show one decimal, truncated rather than rounded (11.979% ->
+// 11.9%, 99.99% -> 99.9%). Positive values below 0.1% use "<0.1%" so real
+// usage never collapses to 0.0%.
 function formatPercentValue(percent) {
   if (percent === null || percent === undefined || !isFinite(percent)) return '—';
   if (percent <= 0) return '0%';
-  if (percent < 0.01) return '<0.01%';
-  if (percent < 1) {
-    const small = Math.round(percent * 100) / 100;
-    if (small >= 1) return '1%';
-    return (small % 1 === 0 ? small.toFixed(0) : small.toFixed(2).replace(/0$/, '')) + '%';
-  }
-  // Match the Vercel console: whole percentages are truncated, not rounded
-  // (11.98% shows as 11%). Sub-1% values keep two decimals for visibility.
   if (percent >= 100) return '100%';
-  return Math.floor(percent) + '%';
+  if (percent < 0.1) return '<0.1%';
+  const truncated = Math.floor(percent * 10 + 1e-9) / 10;
+  return truncated.toFixed(1) + '%';
+}
+
+// Lock screen widgets stay compact: whole percentages are truncated to an
+// integer, while tiny sub-1% usage keeps decimals so it does not show 0%.
+function formatLockPercent(tier) {
+  if (!tier) return '—';
+  return formatCircularPercent(tier.percent);
 }
 
 function formatCircularPercent(percent) {
-  if (percent > 0 && percent < 1) return formatPercentValue(percent);
+  if (percent === null || percent === undefined || !isFinite(percent)) return '—';
+  if (percent <= 0) return '0%';
   if (percent >= 100) return '100%';
+  if (percent < 1) {
+    if (percent < 0.01) return '<0.01%';
+    const small = Math.round(percent * 100) / 100;
+    return (small % 1 === 0 ? small.toFixed(0) : small.toFixed(2).replace(/0$/, '')) + '%';
+  }
   return Math.floor(percent) + '%';
 }
 
