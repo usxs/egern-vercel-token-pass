@@ -13,7 +13,7 @@ const iso = (ms) => new Date(now + ms).toISOString();
 
 const passBody = {
   balance: '38.57',
-  total_used: '4.50',
+  total_used: '1.90',
   token_pass: {
     granted: '5.00',
     remaining: '3.10',
@@ -59,12 +59,12 @@ const exhaustedBody = {
 // Real parsed usage for the stale-cache card.
 const cacheSourceCtx = makeCtx('systemMedium', passBody);
 await widget(cacheSourceCtx);
-const cachedSnapshot = structuredClone(cacheSourceCtx._storage.get('vercel_token_pass_snapshot_v1'));
+const cachedSnapshot = structuredClone(cacheSourceCtx._storage.get('vercel_token_pass_snapshot_v2'));
 cachedSnapshot.fetchedAt = now - 3 * 3600e3;
 
 function makeCtx(family, body, { cache = null, env = {} } = {}) {
   const storage = new Map();
-  if (cache) storage.set('vercel_token_pass_snapshot_v1', cache);
+  if (cache) storage.set('vercel_token_pass_snapshot_v2', cache);
   return {
     widgetFamily: family,
     env: { VERCEL_AI_GATEWAY_API_KEY: 'sk-preview', ...env },

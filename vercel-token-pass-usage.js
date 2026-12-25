@@ -23,7 +23,7 @@
 
 const DEFAULT_CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
-const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
+const CACHE_KEY = 'vercel_token_pass_snapshot_v2';
 const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const ENV_KEY = 'VERCEL_AI_GATEWAY_API_KEY';
 const ENV_MODEL = 'TOKEN_PASS_MODEL';
@@ -271,6 +271,8 @@ function parseCredits(body) {
 
   const granted = parseAmount(pass.granted);
   const remaining = parseAmount(pass.remaining);
+  const totalUsed = parseAmount(body.total_used);
+  const usableTotalUsed = totalUsed !== null && totalUsed >= 0 ? totalUsed : null;
   const resetsAt = parseIsoTime(pass.resets_at);
   const rawWindow = pass.window && typeof pass.window === 'object' && !Array.isArray(pass.window) ? pass.window : null;
 
@@ -279,7 +281,15 @@ function parseCredits(body) {
   let warning = null;
 
   if (granted !== null && granted > 0 && remaining !== null) {
-    const spent = Math.max(0, granted - remaining);
+    // On Token Pass, `token_pass.remaining` can track only the active 5-hour
+    // window (granted - remaining === window.used in real payloads) while the
+    // dashboard's monthly usage follows the top-level `total_used`. Prefer the
+    // larger of the two signals so neither a stale remaining nor a lagging
+    // total_used can under-report usage.
+    const exhaustedByRemaining = remaining <= 0;
+    const spentFromRemaining = Math.max(0, granted - remaining);
+    const spentFromTotal = usableTotalUsed !== null ? usableTotalUsed : 0;
+    const spent = exhaustedByRemaining ? granted : Math.min(Math.max(spentFromRemaining, spentFromTotal), granted);
     monthly = {
       key: 'monthly',
       label: '每月',
@@ -287,7 +297,8 @@ function parseCredits(body) {
       percent: clampPercent((spent / granted) * 100),
       resetsAt: resetsAt,
       granted: granted,
-      remaining: remaining,
+      remaining: Math.max(granted - spent, 0),
+      used: spent,
     };
   } else if (remaining !== null) {
     // Older responses only returned `remaining`; show the amount, no bar.
@@ -302,7 +313,7 @@ function parseCredits(body) {
     };
   }
 
-  const monthlyExhausted = remaining !== null && remaining <= 0;
+  const monthlyExhausted = remaining !== null && (remaining <= 0 || (monthly !== null && monthly.used >= monthly.granted));
 
   if (rawWindow) {
     const limit = parseAmount(rawWindow.limit);
@@ -703,7 +714,9 @@ function amountLeft(tier, legacy, usage, model, compact) {
     return compact ? used + '/' + limit : used + ' / ' + limit;
   }
   if (tier.granted !== null && tier.granted !== undefined) {
-    const spent = Math.min(Math.max(tier.granted - tier.remaining, 0), tier.granted);
+    const spent = typeof tier.used === 'number' && isFinite(tier.used)
+      ? Math.min(Math.max(tier.used, 0), tier.granted)
+      : Math.min(Math.max(tier.granted - tier.remaining, 0), tier.granted);
     const used = formatMoney(convertAmount(spent, usage, model));
     const granted = formatMoney(convertAmount(tier.granted, usage, model));
     return compact ? used + '/' + granted : used + ' / ' + granted;

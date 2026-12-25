@@ -244,7 +244,7 @@ Accept: application/json
 ```json
 {
   "balance": "38.57",
-  "total_used": "4.50",
+  "total_used": "1.90",
   "token_pass": {
     "granted": "5.00",
     "remaining": "3.10",
@@ -262,12 +262,14 @@ Accept: application/json
 计算方式：
 
 - **5 小时已用** = `window.used / window.limit`
-- **每月已用** = `(token_pass.granted - token_pass.remaining) / token_pass.granted`
+- **每月已用**：优先用顶层 `total_used / token_pass.granted`，并取它与 `(granted - remaining) / granted` 中的较大值（`total_used` 缺失或非法时只用后者），结果限制在 `0–100%`；`remaining <= 0` 时直接按用满处理
+  - 实测 Vercel 的 `token_pass.remaining` 可能只扣除了当前 5 小时窗口的消耗（`granted - remaining` 恰好等于 `window.used`），而控制台「每月额度」进度条按计入模型倍率后的 `total_used` 计算；只看 `remaining` 会把每月用量少算一个数量级
+  - 金额与百分比使用同一份计算出的「每月已用」；`total_used` 达到或超过 `granted` 时按 100% 处理
 - 百分比是**已用**而不是剩余；超过 100% 按 100% 显示
 - 接口里的金额是字符串，脚本会严格校验后转成数字
 - `token_pass.window` 为 `null` 且 `granted > 0` 时识别为 **Token Pass Plus**；标准 Token Pass 始终返回窗口对象，因此这也适用于首月按天折算后 `granted` 低于 `$15` 的 Plus
 - `token_pass` 为 `null`，或不存在但存在 `balance` 时识别为**没有生效中的 Token Pass**，显示 `balance`
-- `remaining <= 0` 时视为月度已用尽：隐藏 5 小时行，每月显示 `100%` 和「已用尽」
+- `remaining <= 0` 或 `total_used >= granted` 时视为月度已用尽：隐藏 5 小时行，每月显示 `100%` 和「已用尽」
 - 响应没有 `granted` 时（旧格式或字段缺失），每月只显示 `remaining` 金额，不画进度条；注意 `token_pass.window === null` 且缺少 `granted` 时会被当作旧版 Token Pass，而不是 Plus
 - 5 小时窗口对象缺失或字段非法导致无法解析时按「接口已变化」处理，避免展示错误数值
 - 设置了 `TOKEN_PASS_MODEL` 时，金额按 `原始金额 × 模型满月等值额度 ÷ 满月价格` 折算：Token Pass 除以 `5`，Plus 除以 `20`；百分比仍由原始金额计算
@@ -314,7 +316,8 @@ Accept: application/json
 - 错误文案在 `ERROR_META`
 - 改刷新：优先用 `REFRESH_MINUTES`，不要直接改脚本里的默认值
 - 不要在任何 DSL 节点上加 `url` 字段，否则点按小组件会重新变成跳转网页
-- 不要改字段名（`token_pass` / `granted` / `remaining` / `window` / `limit` / `used`），它们对应接口结构
+- 不要改字段名（`total_used` / `token_pass` / `granted` / `remaining` / `window` / `limit` / `used`），它们对应接口结构
+- 缓存键为 `vercel_token_pass_snapshot_v2`；以后若改变缓存数据结构，记得同步升级脚本、测试和预览里的版本号，让旧缓存自动失效
 
 脚本对 `systemLarge` 等其他主屏幕尺寸会沿用中号布局，不推荐使用；主屏幕建议选 **中号** 或 **小号**。
 
@@ -333,19 +336,21 @@ node test/preview.mjs
 
 预览页加载后会模拟 Egern / SwiftUI 的 `minScale` 自动缩放，并检查每个文本节点是否超出所在小组件或其父容器；审计结果写入 `document.title`（`高度|问题数`）和 `body[data-layout-issues]`。当前预览的审计结果为 `0` 个溢出。
 
-当前测试覆盖（53 项）：
+当前测试覆盖（56 项）：
 
 - 六种尺寸 × 全部 fixture 都生成合法 DSL，且文本中没有 `NaN` / `undefined`；每个文字节点都必须带合法的 `minScale`
 - 任何状态、任何尺寸下所有 DSL 节点都不能带 `url`，错误 / 无 Pass 文案提示「点按刷新数据」
 - 小号紧凑金额（`$1.25/$5.00`、`$25.00/$100.00`）与短模型名（`按 DeepSeek 1214 折算`）不会重复金额或截断
 - 5 小时与每月百分比、金额明细（左列已用/总共、右列剩余）、重置倒计时格式、空闲窗口、超限截断
-- 小额用量百分比不归零：用户上报的 `0.0055213464 / 5` 数据在中号与锁屏圆形显示 `0.55%` / `0.11%`（折算 DeepSeek 后金额为 `$0.06`），低于 `0.01%` 的正值显示 `<0.01%`
+- 月度已用按 `total_used` 统计：用户上报的 `total_used = 0.598971087`、`remaining = 4.9944786536`、`window.used = 0.0055213464` 数据在中号显示 5 小时 `0.55%`、每月 `12%`（折算 DeepSeek 后为 `$5.99 / $50.00`），不再被 `remaining` 误导为 `0.11%`
+- `total_used` 达到或超过 `granted` 时隐藏 5 小时并显示 `100%` /「已用尽」；`total_used` 缺失、非法或小于 `granted - remaining` 时回退 / 取较大值，不产生 `NaN`
+- 小额用量百分比不归零：用户上报的 `0.0055213464 / 5` 数据在仅有窗口消耗时显示 `0.55%` / `0.11%`（折算 DeepSeek 后金额为 `$0.06`），低于 `0.01%` 的正值显示 `<0.01%`
 - Token Pass / Token Pass Plus 自动识别（包括每月额度被按天折算后低于 `$15` 的 Plus）与 Plus 的额度倍率
 - 模型等值折算：Token Pass、Plus、按天折算、全部 8 个模型、按名称 / ID / 短 ID 匹配、非法值回退「不折算」、旧格式主屏幕与锁屏、无 Pass 余额不折算
 - 模型折算脚注与上方金额之间保留明显间距（中号 8、小号 10；Plus 等带附加说明时中号 6、小号 5）
 - 模块 YAML 的 `icon` 指向仓库托管的 Vercel 图标，且 PNG 文件有效
 - 模块 YAML 的 `env_schema` 下拉选项与脚本模型列表一致，并确认已移除 Vercel 范围配置
-- 额度用尽（`remaining` 为 0 或负数）隐藏 5 小时行
+- 额度用尽（`remaining` 为 0 或负数，或 `total_used >= granted`）隐藏 5 小时行
 - 无 Pass 时显示余额（含 `$0.00`、余额缺失、`token_pass` 缺失）
 - 旧格式（无 `granted`）、月度缺失警告、非法字段不产生 `NaN`
 - 缺 Key、`401` / `403` / `404` / `429` / `5xx` / 非 JSON 的卡片映射

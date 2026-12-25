@@ -13,7 +13,7 @@ const widget = new Function(runnable + '\nreturn __widget;')();
 const now = Date.now();
 const iso = (ms) => new Date(now + ms).toISOString();
 
-const CACHE_KEY = 'vercel_token_pass_snapshot_v1';
+const CACHE_KEY = 'vercel_token_pass_snapshot_v2';
 const CREDITS_URL = 'https://ai-gateway.vercel.sh/v1/credits';
 
 function windowFixture(overrides = {}) {
@@ -27,16 +27,26 @@ function windowFixture(overrides = {}) {
 }
 
 function passBody(overrides = {}) {
+  const tokenPass = {
+    granted: '5.00',
+    remaining: '3.75',
+    resets_at: iso(18 * 86400e3),
+    window: windowFixture(),
+    ...overrides.pass,
+  };
+  const granted = Number(tokenPass.granted);
+  const remaining = Number(tokenPass.remaining);
+  const derivedTotal =
+    tokenPass.granted !== null &&
+    tokenPass.remaining !== null &&
+    Number.isFinite(granted) &&
+    Number.isFinite(remaining)
+      ? String(Math.max(0, granted - remaining))
+      : '0.00';
   return {
     balance: '38.57',
-    total_used: '4.50',
-    token_pass: {
-      granted: '5.00',
-      remaining: '3.75',
-      resets_at: iso(18 * 86400e3),
-      window: windowFixture(),
-      ...overrides.pass,
-    },
+    total_used: derivedTotal,
+    token_pass: tokenPass,
     ...(overrides.top || {}),
   };
 }
@@ -44,7 +54,7 @@ function passBody(overrides = {}) {
 function plusBody() {
   return {
     balance: '38.57',
-    total_used: '4.50',
+    total_used: '7.50',
     token_pass: {
       granted: '20.00',
       remaining: '12.50',
@@ -272,6 +282,23 @@ const fixtures = {
         resets_at: iso(4 * 3600e3),
       }),
     },
+  }),
+  reportedMixedUsage: passBody({
+    top: { total_used: '0.598971087' },
+    pass: {
+      granted: '5',
+      remaining: '4.9944786536',
+      window: windowFixture({
+        limit: '1',
+        used: '0.0055213464',
+        started_at: iso(-3600e3),
+        resets_at: iso(4 * 3600e3),
+      }),
+    },
+  }),
+  totalExhausted: passBody({
+    top: { total_used: '5.00' },
+    pass: { remaining: '4.99' },
   }),
 };
 
@@ -672,6 +699,86 @@ await expect('tiny usage keeps sub-1% decimals instead of rounding to 0% (report
   assertIncludes(circular, ['0.55%', '5 小时'], 'tiny usage circular');
 });
 
+await expect('monthly usage uses total_used instead of window-bound remaining (reported JSON)', async () => {
+  const rawDsl = await widget(createCtx({ response: response(200, fixtures.reportedMixedUsage) }));
+  validate(rawDsl, 'root(reported)', 'systemMedium');
+  const raw = collectText(rawDsl);
+  assertIncludes(
+    raw,
+    ['0.55%', '12%', '$0.01 / $1.00', '$0.99 剩余', '$0.60 / $5.00', '$4.40 剩余'],
+    'reported mixed usage raw'
+  );
+  assertExcludes(raw, ['0.11%', '$0.01 / $5.00', '$4.99 剩余'], 'reported mixed usage raw');
+  assertNoSubstring(raw, '已用 0%', 'reported mixed usage raw');
+
+  const deepseekDsl = await widget(
+    createCtx({ env: modelEnv('DeepSeek V4.1 Flash'), response: response(200, fixtures.reportedMixedUsage) })
+  );
+  validate(deepseekDsl, 'root(reported/DeepSeek)', 'systemMedium');
+  const deepseek = collectText(deepseekDsl);
+  assertIncludes(
+    deepseek,
+    ['0.55%', '12%', '$0.06 / $10.00', '$9.94 剩余', '$5.99 / $50.00', '$44.01 剩余', '按 DeepSeek V4.1 Flash 等值折算'],
+    'reported mixed usage DeepSeek'
+  );
+  assertExcludes(deepseek, ['$0.01 / $10.00', '$0.06 / $50.00', '$49.94 剩余'], 'reported mixed usage DeepSeek');
+
+  const smallDsl = await widget(
+    createCtx({ family: 'systemSmall', env: modelEnv('GLM 5.3'), response: response(200, fixtures.reportedMixedUsage) })
+  );
+  validate(smallDsl, 'root(reported/small)', 'systemSmall');
+  const small = collectText(smallDsl);
+  assertIncludes(small, ['0.55%', '12%', '$0.11/$20.00', '$11.98/$100.00', '按 GLM 5.3 折算'], 'reported mixed usage small GLM');
+
+  const inline = collectText(
+    await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.reportedMixedUsage) }))
+  );
+  assert(inline[0] === 'Token Pass 0.55% / 12%', `reported inline wrong: ${inline.join(' | ')}`);
+});
+
+await expect('total_used reaching granted hides 5h row and reports 100% / 已用尽', async () => {
+  for (const [name, body] of [
+    ['total_used == granted', fixtures.totalExhausted],
+    ['total_used > granted', passBody({ top: { total_used: '9.99' }, pass: { remaining: '4.99' } })],
+  ]) {
+    const dsl = await widget(createCtx({ response: response(200, body) }));
+    validate(dsl, `root(${name})`, 'systemMedium');
+    const texts = collectText(dsl);
+    assertNoSubstring(texts, '5 小时', name);
+    assertIncludes(texts, ['每月', '100%', '已用尽', '$5.00 / $5.00'], name);
+    assert(!texts.some((t) => t.includes('NaN')), `${name}: should not produce NaN`);
+  }
+
+  const inline = collectText(await widget(createCtx({ family: 'accessoryInline', response: response(200, fixtures.totalExhausted) })));
+  assert(inline[0] === 'Token Pass 100%', `total_used exhausted inline wrong: ${inline.join(' | ')}`);
+});
+
+await expect('missing or invalid total_used falls back to granted - remaining', async () => {
+  const basePass = {
+    granted: '5.00',
+    remaining: '3.75',
+    resets_at: iso(18 * 86400e3),
+    window: windowFixture(),
+  };
+  const cases = [
+    ['missing', { balance: '38.57', token_pass: basePass }],
+    ['negative', passBody({ top: { total_used: '-1.00' } })],
+    ['not a number', passBody({ top: { total_used: 'oops' } })],
+    ['null', passBody({ top: { total_used: null } })],
+  ];
+  for (const [name, body] of cases) {
+    const texts = collectText(await widget(createCtx({ response: response(200, body) })));
+    assertIncludes(texts, ['25%', '$1.25 / $5.00', '$3.75 剩余', '5 小时'], `fallback ${name}`);
+    assert(!texts.some((t) => t.includes('NaN')), `fallback ${name}: should not produce NaN`);
+  }
+
+  // A lagging or smaller total_used must never under-report relative to remaining.
+  const lagging = collectText(
+    await widget(createCtx({ response: response(200, passBody({ top: { total_used: '0.10' } })) }))
+  );
+  assertIncludes(lagging, ['25%', '$1.25 / $5.00', '$3.75 剩余'], 'lagging total_used');
+});
+
 await expect('positive usage below 0.01% shows <0.01% in home and circular cards', async () => {
   const body = passBody({
     pass: {
@@ -1048,7 +1155,7 @@ await expect('VERCEL_CREDITS_URL overrides endpoint', async () => {
 /* ------------------------------------------------------------------ */
 
 await expect('network failure with cache: stale cached values + 缓存 label', async () => {
-  const cache = { usage: { noPass: false, plan: 'Token Pass', tiers: [{ key: 'fiveHour', label: '5 小时', short: '5时', percent: 53, resetsAt: iso(3600e3), idle: false, limit: 1, used: 0.53 }, { key: 'monthly', label: '每月', short: '月', percent: 26, resetsAt: iso(86400e3), granted: 5, remaining: 3.7 }], balance: null, warning: null }, fetchedAt: now - 10 * 60e3 };
+  const cache = { usage: { noPass: false, plan: 'Token Pass', tiers: [{ key: 'fiveHour', label: '5 小时', short: '5时', percent: 53, resetsAt: iso(3600e3), idle: false, limit: 1, used: 0.53 }, { key: 'monthly', label: '每月', short: '月', percent: 26, resetsAt: iso(86400e3), granted: 5, remaining: 3.7, used: 1.3 }], balance: null, warning: null }, fetchedAt: now - 10 * 60e3 };
   const dsl = await widget(
     createCtx({
       cache,
